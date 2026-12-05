@@ -314,7 +314,7 @@ public final class AutoAuctionController {
 	 */
 	public boolean guardingInput() {
 		boolean inFlight = phase == Phase.AWAIT_CONFIRM || phase == Phase.CONFIRMING || phase == Phase.HOLDING
-				|| phase == Phase.LAG_CHECK;
+				|| phase == Phase.LAG_CHECK || (phase == Phase.RESTORE && handMode != 0);
 		return inFlight && System.currentTimeMillis() - inFlightSince < GUARD_MAX_MS;
 	}
 
@@ -705,20 +705,6 @@ public final class AutoAuctionController {
 			reset();
 			return;
 		}
-		if (!Inventory.isHotbarSlot(slot)) {
-			// Never equip it: move it into a free hotbar slot (not the selected one) and list from there.
-			int target = freeHotbarSlot(inv);
-			if (target < 0 || player.containerMenu != player.inventoryMenu
-					|| !InventoryActions.swap(mc, menuSlot(slot), target)) {
-				status = "No free hotbar slot";
-				nextAllowedAt = now + 5000;
-				reset();
-				return;
-			}
-			slot = target;
-			phaseUntil = now + Math.round(humanizer.handling() * AutoDonutConfig.get().speedFactor());
-			return;
-		}
 		setPhase(Phase.PRE_SEND);
 		phaseUntil = now + Math.round(humanizer.handling() * AutoDonutConfig.get().speedFactor());
 		status = "Preparing listing";
@@ -738,13 +724,14 @@ public final class AutoAuctionController {
 			handMode = 0;
 			return true;
 		}
-		if (Inventory.isHotbarSlot(slot)) {
-			player.connection.send(new ServerboundSetCarriedItemPacket(slot));
-			handMode = 1;
-			return true;
-		}
-		// Items outside the hotbar are moved to the hotbar first (see tickReacting), never into the hand.
-		return false;
+		// Swap the item into the selected slot for real (like hovering it and pressing that slot's
+		// number key) and swap it back afterwards. Donut ignored a server-only slot switch, so only
+		// the item already in hand ever got listed ("waiting for confirmation", nothing appearing).
+		// A swap works for any inventory slot, hotbar or not.
+		if (player.containerMenu != player.inventoryMenu) return false;
+		if (!InventoryActions.swap(Minecraft.getInstance(), menuSlot(slot), heldSlot)) return false;
+		handMode = 2;
+		return true;
 	}
 
 	private void restoreHand() {
@@ -755,7 +742,14 @@ public final class AutoAuctionController {
 				// Tell the server about the slot the player actually has selected (they may have scrolled).
 				player.connection.send(new ServerboundSetCarriedItemPacket(player.getInventory().getSelectedSlot()));
 			} else if (handMode == 2) {
-				InventoryActions.swap(mc, menuSlot(slot), heldSlot);
+				// Swaps only work in the player's own inventory: close a confirm menu still open first.
+				if (player.containerMenu != player.inventoryMenu) {
+					phantom = null;
+					player.closeContainer();
+				}
+				if (!InventoryActions.swap(mc, menuSlot(slot), heldSlot)) {
+					com.autodonut.AutoDonut.LOGGER.warn("Couldn't swap the listed item's slot back");
+				}
 			}
 		}
 		handMode = 0;
@@ -763,7 +757,7 @@ public final class AutoAuctionController {
 
 	/** The stack the server will treat as held while {@link #putInHand} is in effect. */
 	private ItemStack sourceStack(LocalPlayer player) {
-		return player.getInventory().getItem(slot);
+		return player.getInventory().getItem(handMode == 2 ? heldSlot : slot);
 	}
 
 	private void tickPreSend(LocalPlayer player, AutoDonutConfig cfg, long now) {
@@ -1016,7 +1010,7 @@ public final class AutoAuctionController {
 		if (!serverConfirmed && now - lastCommandAt < 4000 * lagScale()) return;
 		// The item leaves through the confirm menu; closing it before that update arrives would leave a
 		// ghost of the item in the slot (and Auto Auction would try to list it again), so give it a moment.
-		if (serverConfirmed && phantom instanceof AbstractContainerScreen<?> && stillMatches(player.getInventory().getItem(slot))
+		if (serverConfirmed && phantom instanceof AbstractContainerScreen<?> && stillMatches(sourceStack(player))
 				&& now - lastCommandAt < 1500 + 4000 * lagScale()) {
 			return;
 		}

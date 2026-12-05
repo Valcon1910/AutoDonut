@@ -70,7 +70,7 @@ public final class AutoAuctionClientTest implements FabricClientGameTest {
 			// Chest menu the server leaves open: the item must really be gone on the client afterwards.
 			MockDonutServer.useDialog = false;
 			MockDonutServer.keepMenuOpen = true;
-			listWhileWalking(ctx, world, "chest left open", "hotbar.7", 4);
+			listWhileWalking(ctx, world, "chest left open (main inventory)", "inventory.10", 4);
 			MockDonutServer.keepMenuOpen = false;
 			ctx.waitTicks(40);
 			int ghost = ctx.computeOnClient(mc -> mc.player.getInventory().countItem(net.minecraft.world.item.Items.DIAMOND));
