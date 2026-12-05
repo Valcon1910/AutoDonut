@@ -165,6 +165,8 @@ public final class AutoAuctionController {
 	/** Last sell command sent and everything the server said right after it (for the failure message). */
 	private String sentCommand = "";
 	private String serverReply = "";
+	/** Titles of screens that opened while waiting for the confirm prompt (for the failure message). */
+	private String screensSeen = "";
 	private AuctionRule rule;
 	private int slot = -1;
 	/** How the item is currently "held" for the server: 0 = not, 1 = server-side slot switch, 2 = swapped. */
@@ -249,6 +251,9 @@ public final class AutoAuctionController {
 	 */
 	public boolean onSetScreen(Screen screen) {
 		if (handingBack || screen == null || phase != Phase.AWAIT_CONFIRM) return false;
+		if (screensSeen.length() < 150 && !(screen instanceof ChatScreen) && !(screen instanceof AutoDonutScreen)) {
+			screensSeen += (screensSeen.isEmpty() ? "" : ", ") + "\"" + screen.getTitle().getString() + "\" (" + screen.getClass().getSimpleName() + ")";
+		}
 		AutoDonutConfig cfg = AutoDonutConfig.get();
 		if (!cfg.confirmInBackground || (!cfg.autoAuctionEnabled && quickRule == null)) return false;
 		if (screen instanceof AutoDonutScreen || screen instanceof ChatScreen) return false;
@@ -355,7 +360,7 @@ public final class AutoAuctionController {
 
 	public boolean guardingInput() {
 		boolean inFlight = phase == Phase.AWAIT_CONFIRM || phase == Phase.CONFIRMING || phase == Phase.HOLDING
-				|| phase == Phase.LAG_CHECK || (phase == Phase.RESTORE && handMode != 0);
+				|| phase == Phase.LAG_CHECK || ((phase == Phase.RESTORE || phase == Phase.PRE_SEND) && handMode != 0);
 		return inFlight && System.currentTimeMillis() - inFlightSince < GUARD_MAX_MS;
 	}
 
@@ -771,6 +776,12 @@ public final class AutoAuctionController {
 			handMode = 0;
 			return true;
 		}
+		if (Inventory.isHotbarSlot(slot)) {
+			// A hotbar item is selected for real, exactly like pressing its number key.
+			selectSlot(player, slot);
+			handMode = 3;
+			return true;
+		}
 		// Swap the item into the selected slot for real (like hovering it and pressing that slot's
 		// number key) and swap it back afterwards. Donut ignored a server-only slot switch, so only
 		// the item already in hand ever got listed ("waiting for confirmation", nothing appearing).
@@ -781,11 +792,23 @@ public final class AutoAuctionController {
 		return true;
 	}
 
+	/** Selects a hotbar slot and tells the server right away, keeping the game's own record in step. */
+	private static void selectSlot(LocalPlayer player, int hotbar) {
+		player.getInventory().setSelectedSlot(hotbar);
+		player.connection.send(new ServerboundSetCarriedItemPacket(hotbar));
+		Minecraft mc = Minecraft.getInstance();
+		if (mc.gameMode != null) ((com.autodonut.mixin.client.MultiPlayerGameModeAccessor) mc.gameMode).autodonut$setCarriedIndex(hotbar);
+	}
+
 	private void restoreHand() {
 		Minecraft mc = Minecraft.getInstance();
 		LocalPlayer player = mc.player;
 		if (player != null) {
-			if (handMode == 1) {
+			if (handMode == 3) {
+				// Back to the slot the player had, unless they picked another one meanwhile.
+				int current = player.getInventory().getSelectedSlot();
+				selectSlot(player, current == slot ? heldSlot : current);
+			} else if (handMode == 1) {
 				// Tell the server about the slot the player actually has selected (they may have scrolled).
 				player.connection.send(new ServerboundSetCarriedItemPacket(player.getInventory().getSelectedSlot()));
 			} else if (handMode == 2) {
@@ -824,10 +847,22 @@ public final class AutoAuctionController {
 			status = "Waits until you finish using an item";
 			return;
 		}
-		if (!putInHand(player)) {
-			fail("Couldn't prepare the item for listing");
+		if (handMode == 0 && slot != player.getInventory().getSelectedSlot()) {
+			if (!putInHand(player)) {
+				fail("Couldn't prepare the item for listing");
+				return;
+			}
+			// Give the server a moment to see the item in hand before typing the command, like a
+			// player would; sent in the same instant, Donut could still see the old hand.
+			phaseUntil = now + Math.round(humanizer.between(180, 380) * cfg.speedFactor());
+			status = "Holding the item";
 			return;
 		}
+		if (!stillMatches(sourceStack(player))) {
+			fail("The item moved before it could be listed");
+			return;
+		}
+		held = sourceStack(player).copy();
 		long total = rule.totalPrice(held.getCount());
 		String command = cfg.sellCommand.replace("{price}", Long.toString(total)).trim();
 		if (command.startsWith("/")) command = command.substring(1);
@@ -837,6 +872,7 @@ public final class AutoAuctionController {
 		lastCommandAt = now;
 		inFlightSince = now;
 		serverReply = "";
+		screensSeen = "";
 		sentCommand = command;
 		player.connection.sendCommand(command);
 
@@ -979,6 +1015,12 @@ public final class AutoAuctionController {
 	}
 
 	private void retryFromStart(long now) {
+		LocalPlayer player = Minecraft.getInstance().player;
+		if (player != null && !sentCommand.isEmpty()) {
+			notifyPlayer(player, "/" + sentCommand + " got no confirm prompt. "
+					+ (serverReply.isEmpty() ? "The server didn't reply." : "Server said: " + serverReply)
+					+ (screensSeen.isEmpty() ? "" : " Menus seen: " + screensSeen));
+		}
 		reset();
 		nextAllowedAt = now + humanizer.between(1000, 2500);
 		status = "Didn't go through, trying again";
@@ -1117,7 +1159,13 @@ public final class AutoAuctionController {
 			}
 			return;
 		}
-		if (overlay) return;
+		if (overlay) {
+			// Action-bar replies ("You must hold an item", ...) only explain a failure; they never count as one.
+			if (lastCommandAt != 0 && now - lastCommandAt <= 6000 && serverReply.length() < 200) {
+				serverReply += (serverReply.isEmpty() ? "" : " | ") + "[action bar] " + message.getString();
+			}
+			return;
+		}
 		if (slotsFullUntil != 0 && (lower.contains("sold") || lower.contains("expired") || lower.contains("bought"))) {
 			slotsFullUntil = 0;
 		}
