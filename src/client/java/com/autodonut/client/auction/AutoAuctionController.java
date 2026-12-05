@@ -152,6 +152,9 @@ public final class AutoAuctionController {
 	private static final long STEP_TIMEOUT_MS = 15_000;
 
 	private void setPhase(Phase next) {
+		if ((next == Phase.SPLITTING || next == Phase.PRE_SEND) && phase != Phase.SPLITTING && phase != Phase.PRE_SEND) {
+			windowStart = System.currentTimeMillis();
+		}
 		phase = next;
 		phaseStartedAt = System.currentTimeMillis();
 	}
@@ -312,6 +315,44 @@ public final class AutoAuctionController {
 	 * (attack, use, drop, hotbar keys, inventory...) are held back for that moment and run right
 	 * after; movement and the camera are never touched. See MinecraftMixin / MultiPlayerGameModeMixin.
 	 */
+	public boolean freezingMovement() {
+		boolean window = phase == Phase.SPLITTING || phase == Phase.PRE_SEND || phase == Phase.AWAIT_CONFIRM
+				|| phase == Phase.CONFIRMING || phase == Phase.HOLDING || phase == Phase.LAG_CHECK
+				|| (phase == Phase.RESTORE && (handMode != 0 || phantom != null));
+		return window && System.currentTimeMillis() - windowStart < 8000;
+	}
+
+	/** When the current listing's no-movement window began. */
+	private long windowStart;
+
+	/** Standing still enough for Donut's anti-cheat: no horizontal speed, feet on the ground (or swimming / flying). */
+	private static boolean settled(LocalPlayer player) {
+		var v = player.getDeltaMovement();
+		boolean grounded = player.onGround() || player.isInWater() || player.getAbilities().flying;
+		return grounded && v.x * v.x + v.z * v.z < 0.0004;
+	}
+
+	/**
+	 * Movement is held from the start of the window (see KeyboardInputMixin); inventory clicks and
+	 * the command wait until the player has actually come to a stop, or 3s at most.
+	 */
+	private boolean settle(LocalPlayer player, long now) {
+		if (settled(player) || now - phaseUntil > 3000) return true;
+		phaseStartedAt += 50;
+		status = "Stopping for a moment to list";
+		return false;
+	}
+
+	/** Last moment the player was moving (for "Wait until still"). */
+	private long lastMovedAt;
+
+	private static boolean moving(Minecraft mc, LocalPlayer player) {
+		var o = mc.options;
+		if (o.keyUp.isDown() || o.keyDown.isDown() || o.keyLeft.isDown() || o.keyRight.isDown() || o.keyJump.isDown()) return true;
+		var v = player.getDeltaMovement();
+		return v.x * v.x + v.z * v.z > 0.003;
+	}
+
 	public boolean guardingInput() {
 		boolean inFlight = phase == Phase.AWAIT_CONFIRM || phase == Phase.CONFIRMING || phase == Phase.HOLDING
 				|| phase == Phase.LAG_CHECK || (phase == Phase.RESTORE && handMode != 0);
@@ -542,6 +583,11 @@ public final class AutoAuctionController {
 			status = "Next listing in " + seconds(nextAllowedAt - now);
 			return;
 		}
+		if (moving(Minecraft.getInstance(), player)) lastMovedAt = now;
+		if (cfg.auctionWaitStill && now - lastMovedAt < 600) {
+			status = "Ready, waiting until you stand still";
+			return;
+		}
 		if (AutoBuyController.get().busy()) {
 			// Never start a listing while Auto Buy has the auction menu open.
 			status = "Ready, waiting for Auto Buy";
@@ -670,6 +716,7 @@ public final class AutoAuctionController {
 
 	private void tickSplitting(Minecraft mc, LocalPlayer player, long now) {
 		if (now < phaseUntil) return;
+		if (!settle(player, now)) return;
 		if (player.containerMenu != player.inventoryMenu) {
 			reset();
 			return;
@@ -762,6 +809,7 @@ public final class AutoAuctionController {
 
 	private void tickPreSend(LocalPlayer player, AutoDonutConfig cfg, long now) {
 		if (now < phaseUntil) return;
+		if (!settle(player, now)) return;
 		ItemStack held = sourceStack(player);
 		if (held.isEmpty() || !stillMatches(held)) {
 			reset();

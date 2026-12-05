@@ -9,6 +9,7 @@
 		"AbstractContainerScreenAccessor",
 		"GuiMixin",
 		"MinecraftMixin",
+		"KeyboardInputMixin",
 		"MultiPlayerGameModeMixin",
 		"JadeOverlayMixin",
 		"JadeTickMixin"

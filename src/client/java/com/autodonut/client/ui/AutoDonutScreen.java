@@ -451,13 +451,20 @@ public class AutoDonutScreen extends Screen {
 						new SettingRow("Random breaks", "Sometimes pause for a few minutes",
 								toggle(() -> cfg.randomBreaks, v -> cfg.randomBreaks = v), ToggleSwitch.WIDTH),
 						new SettingRow("Inventory items", "",
-								new Segmented(new String[]{"Move to hotbar", "Hotbar only"}, () -> cfg.inventoryItems, i -> {
+								new Segmented(new String[]{"Any slot", "Hotbar only"}, () -> cfg.inventoryItems, i -> {
 									cfg.inventoryItems = i;
 									AutoDonutConfig.save();
-								}), 210).info("Move to hotbar: a stack in your main inventory is first moved into a free hotbar "
-										+ "slot (never the one you're holding) and listed from there. Hotbar only: only items already "
-										+ "in your hotbar are listed; the rest of your inventory is left alone. Either way your hand "
-										+ "and selected slot never change."),
+								}), 210).info("Any slot: items anywhere in your inventory are listed. Each one is swapped into "
+										+ "your hand for about half a second, listed, and your own item is swapped back. Hotbar only: "
+										+ "only items in your hotbar are listed; the rest of your inventory is left alone."),
+						new SettingRow("While moving", "",
+								new Segmented(new String[]{"Micro-pause", "Wait until still"}, () -> cfg.auctionWaitStill ? 1 : 0, i -> {
+									cfg.auctionWaitStill = i == 1;
+									AutoDonutConfig.save();
+								}), 210).info("Donut teleports you back if you move while a menu is open or items are being moved. "
+										+ "Micro-pause: your movement stops for about half a second while an item is listed, then "
+										+ "carries on (keep holding your keys). Wait until still: listings only start while you're "
+										+ "standing still."),
 						new SettingRow("Auto-confirm", "Click the confirm button after /ah sell",
 								toggle(() -> cfg.autoConfirm, v -> cfg.autoConfirm = v), ToggleSwitch.WIDTH),
 						new SettingRow("Menus in background", "Hide the confirm menu, and keep Auto Buy's /ah menus off screen so you can keep moving",

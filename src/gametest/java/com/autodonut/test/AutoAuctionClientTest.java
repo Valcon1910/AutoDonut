@@ -27,6 +27,8 @@ public final class AutoAuctionClientTest implements FabricClientGameTest {
 	private int ticksForwardReleased;
 	private Vec3 posAtGuard;
 	private Vec3 posAtEnd;
+	/** Fastest horizontal speed seen while the item was in hand / the menu was open. */
+	private double maxSpeedInFlight;
 
 	@Override
 	public void runTest(ClientGameTestContext ctx) {
@@ -78,6 +80,21 @@ public final class AutoAuctionClientTest implements FabricClientGameTest {
 			System.out.println("[AutoDonutTest] after left-open chest: client diamonds=" + ghost + " sellCommands=" + sells);
 			check(ghost == 0, "a ghost diamond stayed in the inventory");
 			check(sells == 3, "Auto Auction tried to list a ghost item: sellCommands=" + sells);
+
+			// "Wait until still": nothing is listed while walking; it lists once the player stops.
+			ctx.runOnClient(mc -> AutoDonutConfig.get().auctionWaitStill = true);
+			MockDonutServer.lastSoldItem = null;
+			server.runCommand("item replace entity @a hotbar.5 with diamond 1");
+			ctx.runOnClient(mc -> AutoAuctionController.get().skipWait());
+			ctx.getInput().holdKey(o -> o.keyUp);
+			ctx.waitTicks(80);
+			int whileWalking = MockDonutServer.sellCommands;
+			ctx.getInput().releaseKey(o -> o.keyUp);
+			ctx.waitFor(mc -> MockDonutServer.lastSoldItem != null, 20 * 20);
+			System.out.println("[AutoDonutTest] wait-until-still: sellsWhileWalking=" + (whileWalking - sells) + " soldAfterStopping=" + MockDonutServer.lastSoldItem);
+			check(whileWalking == sells, "listed while walking in wait-until-still mode");
+			ctx.runOnClient(mc -> AutoDonutConfig.get().auctionWaitStill = false);
+			ctx.waitTicks(20);
 
 			// Auto Buy: cheapest diamond within budget, confirmed off screen (chest menu, then dialog).
 			ctx.runOnClient(mc -> {
@@ -143,6 +160,7 @@ public final class AutoAuctionClientTest implements FabricClientGameTest {
 		ticksForwardReleased = 0;
 		posAtGuard = null;
 		posAtEnd = null;
+		maxSpeedInFlight = 0;
 		MockDonutServer.lastSoldItem = null;
 		MockDonutServer.lastSoldPrice = 0;
 		server.runCommand("clear @a diamond");
@@ -156,6 +174,8 @@ public final class AutoAuctionClientTest implements FabricClientGameTest {
 			if (mc.gui.screen() != null) screenOpened = true;
 			if (!mc.options.keyUp.isDown()) ticksForwardReleased++;
 			if (a.guardingInput()) {
+				var v = mc.player.getDeltaMovement();
+				maxSpeedInFlight = Math.max(maxSpeedInFlight, Math.sqrt(v.x * v.x + v.z * v.z));
 				if (!sawGuard) posAtGuard = mc.player.position();
 				sawGuard = true;
 				if (!scrolled) {
@@ -170,7 +190,10 @@ public final class AutoAuctionClientTest implements FabricClientGameTest {
 			}
 			return false;
 		}, 20 * 40);
-		ctx.waitTicks(10);
+		ctx.waitTicks(20);
+		Vec3 resumed = ctx.computeOnClient(mc -> mc.player.position());
+		ctx.waitTicks(20);
+		double walkedAfter = resumed.distanceTo(ctx.computeOnClient(mc -> mc.player.position()));
 		int serverSlot = server.computeOnServer(s -> world.getConnection().getServerPlayer().getInventory().getSelectedSlot());
 		String status = ctx.computeOnClient(mc -> AutoAuctionController.get().status());
 		ctx.takeScreenshot("auto-auction-walking-" + kind.replace(' ', '-'));
@@ -178,15 +201,19 @@ public final class AutoAuctionClientTest implements FabricClientGameTest {
 		ctx.waitTicks(5);
 
 		double walked = posAtGuard == null || posAtEnd == null ? 0 : posAtGuard.distanceTo(posAtEnd);
+		boolean swordBack = ctx.computeOnClient(mc -> mc.player.getInventory().getItem(0).getItem() == net.minecraft.world.item.Items.STONE_SWORD);
 		String report = kind + ": sold=" + MockDonutServer.lastSoldItem + " price=" + MockDonutServer.lastSoldPrice
 				+ " screenOpened=" + screenOpened + " forwardReleasedTicks=" + ticksForwardReleased
-				+ " walkedDuringListing=" + String.format("%.2f", walked) + " serverSlotAfter=" + serverSlot + " status=" + status;
+				+ " walkedDuringListing=" + String.format("%.2f", walked) + " maxSpeedInFlight=" + String.format("%.3f", maxSpeedInFlight)
+				+ " walkedAfter(1s)=" + String.format("%.2f", walkedAfter) + " swordBack=" + swordBack + " serverSlotAfter=" + serverSlot + " status=" + status;
 		System.out.println("[AutoDonutTest] " + report);
 		check("diamond".equals(shortId(MockDonutServer.lastSoldItem)), "sold the wrong item: " + report);
 		check(MockDonutServer.lastSoldPrice == 1500, "wrong price: " + report);
 		check(!screenOpened, "a screen opened mid-listing: " + report);
 		check(ticksForwardReleased == 0, "the forward key was released: " + report);
-		check(sawGuard && walked > 0.5, "the player stopped moving: " + report);
+		check(sawGuard && maxSpeedInFlight < 0.02, "the player moved while the menu was open: " + report);
+		check(walkedAfter > 2, "walking didn't resume after the listing: " + report);
+		check(swordBack, "the player's own item wasn't swapped back: " + report);
 		check(serverSlot == scrollTo, "the scrolled slot never reached the server: " + report);
 	}
 

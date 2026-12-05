@@ -44,6 +44,11 @@ public class AutoDonutConfig {
 	public int maxListingsPerHour = 20;
 	public boolean randomBreaks = true;
 	public boolean pauseInMenus = true;
+	/**
+	 * While moving: false = "Micro-pause" (movement stops for the half second a listing takes),
+	 * true = "Wait until still" (listings only start while standing still).
+	 */
+	public boolean auctionWaitStill = false;
 	public boolean showHud = true;
 	public boolean autoConfirm = true;
 	public boolean confirmInBackground = true;
@@ -123,6 +128,7 @@ public class AutoDonutConfig {
 		maxListingsPerHour = d.maxListingsPerHour;
 		randomBreaks = d.randomBreaks;
 		pauseInMenus = d.pauseInMenus;
+		auctionWaitStill = d.auctionWaitStill;
 		showHud = d.showHud;
 		autoConfirm = d.autoConfirm;
 		confirmInBackground = d.confirmInBackground;
