@@ -35,7 +35,6 @@ import com.autodonut.client.Lockdown;
 import com.autodonut.client.ServerContext;
 import com.autodonut.client.config.AuctionRule;
 import com.autodonut.client.config.AutoDonutConfig;
-import com.autodonut.client.config.PriceFormat;
 import com.autodonut.client.ui.AutoDonutScreen;
 
 /**
@@ -55,9 +54,19 @@ public final class AutoAuctionController {
 			"too fast", "slow down", "please wait", "cooldown", "try again in", "wait before", "rate limit", "spam"
 	};
 
-	/** Server replies meaning every auction slot is in use. */
+	/**
+	 * Server replies meaning every auction slot is in use. Only clear phrases count: a success
+	 * message like "Listed ... (3/45 slots)" used to look like "slots full" and paused Auto
+	 * Auction for 10 minutes after a perfectly good listing.
+	 */
 	private static final String[] SLOT_LIMIT_WORDS = {
-			"limit", "maximum", "max ", "too many", "no more", "slots", "full"
+			"limit", "maximum", "too many", "no more", "slots are full", "no free", "no available"
+	};
+	/** Server replies meaning the listing went through. */
+	private static final String[] LISTED_WORDS = {
+			"you listed", "listed for", "put up for auction", "successfully listed", "have listed", "you've listed",
+			"has been listed", "was listed", "now listed", "listed your", "listed an item", "listed x", "item listed",
+			"added to the auction"
 	};
 	/** How long Auto Auction waits for a slot when they're all taken (sales free one sooner). */
 	private static final long SLOTS_FULL_RECHECK_MS = 10 * 60_000L;
@@ -69,8 +78,6 @@ public final class AutoAuctionController {
 	private static final long LAG_CHECK_MS = 3000;
 	private long lagCheckSentAt;
 
-	/** How long to wait for a confirmation menu after sending the sell command. */
-	private static final long CONFIRM_WAIT_MS = 4000;
 	/** Donut SMP's combat tag lasts about 15s; stay paused a little longer after the last sign of combat. */
 	private static final long COMBAT_PAUSE_MS = 17_000;
 
@@ -83,7 +90,6 @@ public final class AutoAuctionController {
 	/** When the current step started; a step running longer than {@link #STEP_TIMEOUT_MS} is abandoned. */
 	private long phaseStartedAt;
 	private long lastTickAt;
-	private String lastCommand = "";
 	private static final long CONFIRM_RETRY_MS = 3000;
 
 	/** True while a listing is in progress (not idle / counting down). */
@@ -113,17 +119,20 @@ public final class AutoAuctionController {
 	 * Severe lag (ping above 1.2s, or the game freezing for more than a second) pauses all
 	 * actions until it has been clear for a few seconds, so nothing is half done when packets
 	 * get lost and the server never kicks for a flood of delayed clicks.
+	 * <p>
+	 * Low FPS is deliberately not counted: Minecraft caps itself to 10 FPS while the window is
+	 * minimised or the player is AFK, which used to look like lag and stopped Auto Auction (and
+	 * Auto Buy) exactly when they are meant to run. Ticks keep running at 20/s regardless, and a
+	 * real freeze is still caught by the tick gap.
 	 */
 	private void updateLag(LocalPlayer player, long now, long rawGap) {
 		var info = player.connection.getPlayerInfo(player.getUUID());
 		if (info != null) ping = info.getLatency();
-		int fps = Minecraft.getInstance().getFps();
 		// Every condition keeps the pause going; it lifts only after 4s of smooth running.
 		if (now < warmupUntil) {
 			// Joining / loading the world freezes and slows the game briefly; ignore it.
 		} else if (ping > 1200) lagFor(now, 4000, "Lagging hard (ping " + ping + "ms)");
 		else if (rawGap > 1200) lagFor(now, 4000, "Game froze for " + (rawGap / 100) / 10.0 + "s");
-		else if (fps > 0 && fps < 12) lagFor(now, 4000, "Game running slowly (" + fps + " FPS)");
 		if (!com.autodonut.client.ServerProbe.responding()) lagFor(now, 1000, "Server not responding");
 		lagging = now < laggingUntil;
 		if (!lagging) lagReason = "";
@@ -213,6 +222,99 @@ public final class AutoAuctionController {
 		return screen != null && screen == confirmScreen && AutoDonutConfig.get().confirmInBackground;
 	}
 
+	/**
+	 * The confirm menu the server opened for a listing, kept off screen ("phantom"). Opening any
+	 * screen makes Minecraft release every held key, which stopped the player mid-walk; a phantom
+	 * never becomes the current screen, so walking, looking around and mining carry on while the
+	 * listing is confirmed. A chest-style menu still receives its slots through
+	 * {@code player.containerMenu}; a dialog is laid out off screen so its buttons can be pressed.
+	 */
+	private Screen phantom;
+	/** Set while a screen of the player's own is being handed back (see {@link #onSetScreen}). */
+	private boolean handingBack;
+	/** When the item was last put in hand for the server (for the input guard's safety cap). */
+	private long inFlightSince;
+	/** The input guard never holds the player's actions longer than this, whatever happens. */
+	private static final long GUARD_MAX_MS = 6000;
+
+	/**
+	 * Called at the start of every set-screen (see GuiMixin). Returns true to keep the screen
+	 * from opening because it is the listing's confirm menu, which then becomes the phantom.
+	 */
+	public boolean onSetScreen(Screen screen) {
+		if (handingBack || screen == null || phase != Phase.AWAIT_CONFIRM) return false;
+		AutoDonutConfig cfg = AutoDonutConfig.get();
+		if (!cfg.confirmInBackground || (!cfg.autoAuctionEnabled && quickRule == null)) return false;
+		if (screen instanceof AutoDonutScreen || screen instanceof ChatScreen) return false;
+		Minecraft mc = Minecraft.getInstance();
+		LocalPlayer player = mc.player;
+		if (player == null) return false;
+		if (screen instanceof AbstractContainerScreen<?> container) {
+			// Its slots usually arrive just after it opens, so whether it really is the confirm
+			// menu is checked on the next ticks (tickAwaitConfirm); anything else is handed back.
+			if (container.getMenu() != player.containerMenu || player.containerMenu == player.inventoryMenu) return false;
+			phantom = screen;
+			return true;
+		}
+		// A dialog ("Are you sure?" No / Yes): lay it out off screen to read and press its buttons.
+		try {
+			screen.init(mc.getWindow().getGuiScaledWidth(), mc.getWindow().getGuiScaledHeight());
+		} catch (RuntimeException e) {
+			return false;
+		}
+		if (!looksLikeSellPrompt(screen)) return false;
+		phantom = screen;
+		return true;
+	}
+
+	/** The menu Auto Auction is answering: the phantom while it is still valid, else the current screen. */
+	private Screen view(Minecraft mc) {
+		if (phantom instanceof AbstractContainerScreen<?> c) {
+			LocalPlayer player = mc.player;
+			// The server closed or replaced the menu.
+			if (player == null || c.getMenu() != player.containerMenu) phantom = null;
+		}
+		return phantom != null ? phantom : mc.gui.screen();
+	}
+
+	/** Shows a phantom after all (it wasn't the confirm menu, or Auto Auction gave up on it). */
+	private void handBack(Minecraft mc) {
+		Screen p = phantom;
+		phantom = null;
+		if (p == null) return;
+		if (p instanceof AbstractContainerScreen<?> c && (mc.player == null || c.getMenu() != mc.player.containerMenu)) return;
+		handingBack = true;
+		try {
+			mc.gui.setScreen(p);
+		} finally {
+			handingBack = false;
+		}
+	}
+
+	/** Closes a phantom confirm menu the server left open, without ever showing it. */
+	private void closePhantom(Minecraft mc) {
+		Screen p = phantom;
+		phantom = null;
+		LocalPlayer player = mc.player;
+		if (player != null && p instanceof AbstractContainerScreen<?> c && c.getMenu() == player.containerMenu
+				&& player.containerMenu != player.inventoryMenu) {
+			player.closeContainer();
+		}
+	}
+
+	/**
+	 * True from the moment the sell command is sent until the item is handed back. Meanwhile the
+	 * player's hotbar choice must not reach the server (it would make Donut sell whatever they
+	 * switched to) and clicks must not use the item being listed, so the game's key actions
+	 * (attack, use, drop, hotbar keys, inventory...) are held back for that moment and run right
+	 * after; movement and the camera are never touched. See MinecraftMixin / MultiPlayerGameModeMixin.
+	 */
+	public boolean guardingInput() {
+		boolean inFlight = phase == Phase.AWAIT_CONFIRM || phase == Phase.CONFIRMING || phase == Phase.HOLDING
+				|| phase == Phase.LAG_CHECK;
+		return inFlight && System.currentTimeMillis() - inFlightSince < GUARD_MAX_MS;
+	}
+
 	/** True while Donut's combat timer is running. */
 	public boolean inCombat() {
 		return System.currentTimeMillis() < combatUntil;
@@ -274,6 +376,7 @@ public final class AutoAuctionController {
 
 	public void reset() {
 		restoreHand();
+		closePhantom(Minecraft.getInstance());
 		confirmScreen = null;
 		quickRule = null;
 		splitClicks.clear();
@@ -668,6 +771,14 @@ public final class AutoAuctionController {
 			return;
 		}
 		held = held.copy();
+		if (slot != player.getInventory().getSelectedSlot() && player.isUsingItem()) {
+			// Switching the server's held slot would cut off eating, blocking or drawing a bow:
+			// wait for the player to finish, then list right away.
+			phaseUntil = now + 100;
+			phaseStartedAt += 50;
+			status = "Waits until you finish using an item";
+			return;
+		}
 		if (!putInHand(player)) {
 			fail("Couldn't prepare the item for listing");
 			return;
@@ -679,10 +790,8 @@ public final class AutoAuctionController {
 		listedItemId = ItemIndex.idOf(held.getItem());
 		listedCount = held.getCount();
 		lastCommandAt = now;
-		lastCommand = command;
+		inFlightSince = now;
 		player.connection.sendCommand(command);
-		recentListings.addLast(now);
-		listedThisSession++;
 
 		serverConfirmed = false;
 		if (cfg.autoConfirm) {
@@ -699,13 +808,19 @@ public final class AutoAuctionController {
 	}
 
 	private void tickAwaitConfirm(Minecraft mc, long now) {
-		Screen screen = mc.gui.screen();
+		Screen screen = view(mc);
+		if (screen != null && screen == phantom && !looksLikeSellPrompt(screen) && now - phaseStartedAt > 1500) {
+			// A menu opened that never turned into a sell prompt: it's not ours, show it.
+			handBack(mc);
+			screen = mc.gui.screen();
+		}
 		if (screen != null && !(screen instanceof AutoDonutScreen) && !(screen instanceof ChatScreen) && looksLikeSellPrompt(screen)) {
 			confirmScreen = screen;
 			setPhase(Phase.CONFIRMING);
 			// A visible prompt gets a human-like pause. A hidden one is answered right away: while
 			// any screen is open the game ignores movement and keys, so it must close quickly.
-			phaseUntil = AutoDonutConfig.get().confirmInBackground && AutoDonutConfig.get().instantBackgroundConfirm
+			// A phantom is never seen, so it is answered as fast as a visible one would be after a glance.
+			phaseUntil = screen == phantom || (AutoDonutConfig.get().confirmInBackground && AutoDonutConfig.get().instantBackgroundConfirm)
 					? now + humanizer.between(40, 110)
 					: now + Math.round(humanizer.between(300, 850) * AutoDonutConfig.get().speedFactor());
 			status = "Confirming listing";
@@ -749,7 +864,7 @@ public final class AutoAuctionController {
 
 	private void tickConfirming(Minecraft mc, LocalPlayer player, long now) {
 		if (now < phaseUntil) return;
-		Screen open = mc.gui.screen();
+		Screen open = view(mc);
 		if (open == null || open != confirmScreen) {
 			// The menu closed by itself.
 			confirmScreen = null;
@@ -773,8 +888,11 @@ public final class AutoAuctionController {
 		}
 		if (confirmed) {
 			status = "Confirmed";
+			// A dialog is done once pressed; only a chest menu may still need closing later.
+			if (!(phantom instanceof AbstractContainerScreen<?>)) phantom = null;
 		} else {
 			// Show the menu so the player can confirm by hand.
+			if (phantom != null) handBack(mc);
 			confirmScreen = null;
 			notifyPlayer(player, "Couldn't find the confirm button, please confirm the listing yourself.");
 		}
@@ -821,7 +939,7 @@ public final class AutoAuctionController {
 
 	private void tickHolding(long now) {
 		if (!serverConfirmed && now < holdUntil) return;
-		Screen open = Minecraft.getInstance().gui.screen();
+		Screen open = view(Minecraft.getInstance());
 		if (!serverConfirmed && open != null && open == confirmScreen) {
 			// The prompt is still there 3s after clicking: check for lag, then start over.
 			startLagCheck(Minecraft.getInstance(), now);
@@ -891,8 +1009,16 @@ public final class AutoAuctionController {
 		if (now < phaseUntil) return;
 		// Give the server a few seconds to report the listing before judging it.
 		if (!serverConfirmed && now - lastCommandAt < 4000 * lagScale()) return;
+		// The item leaves through the confirm menu; closing it before that update arrives would leave a
+		// ghost of the item in the slot (and Auto Auction would try to list it again), so give it a moment.
+		if (serverConfirmed && phantom instanceof AbstractContainerScreen<?> && stillMatches(player.getInventory().getItem(slot))
+				&& now - lastCommandAt < 1500 + 4000 * lagScale()) {
+			return;
+		}
 		// Close a confirmation menu the server left open.
-		if (confirmScreen != null && mc.gui.screen() == confirmScreen) {
+		if (phantom != null) {
+			closePhantom(mc);
+		} else if (confirmScreen != null && mc.gui.screen() == confirmScreen) {
 			if (confirmScreen instanceof AbstractContainerScreen<?>) player.closeContainer();
 			else confirmScreen.onClose();
 		}
@@ -914,6 +1040,9 @@ public final class AutoAuctionController {
 			}
 		} else {
 			failures.remove(rule);
+			// Counted only once the item actually left: a refused or lost listing isn't a listing.
+			recentListings.addLast(now);
+			listedThisSession++;
 		}
 
 		if (!unchanged && hasMoreToList(inv, cfg, now)) {
@@ -951,7 +1080,7 @@ public final class AutoAuctionController {
 				return;
 			}
 		}
-		if (lower.contains("you listed") || lower.contains("listed for") || lower.contains("put up for auction")) {
+		if (isListedMessage(lower)) {
 			serverConfirmed = true;
 			if (rule != null) failures.remove(rule);
 			return;
@@ -986,8 +1115,16 @@ public final class AutoAuctionController {
 		}
 	}
 
+	private static boolean isListedMessage(String lower) {
+		if (lower.contains("not ") || lower.contains("n't") || lower.contains("cannot") || lower.contains("unable")) return false;
+		for (String w : LISTED_WORDS) {
+			if (lower.contains(w)) return true;
+		}
+		return false;
+	}
+
 	private static boolean isSlotLimit(String lower) {
-		boolean aboutListings = lower.contains("listing") || lower.contains("auction") || lower.contains("slot") || lower.contains("items");
+		boolean aboutListings = lower.contains("listing") || lower.contains("auction") || lower.contains("slot");
 		if (!aboutListings) return false;
 		for (String w : SLOT_LIMIT_WORDS) {
 			if (lower.contains(w)) return true;
@@ -1010,13 +1147,6 @@ public final class AutoAuctionController {
 	private boolean stillMatches(ItemStack stack) {
 		return rule != null && !stack.isEmpty() && (rule == quickRule || AutoDonutConfig.get().rules.contains(rule))
 				&& rule.matches(ItemIndex.idOf(stack.getItem()), ItemIndex.tagsOf(stack), stack.getCount());
-	}
-
-	private static int emptyHotbarSlot(Inventory inv) {
-		for (int i = 0; i < 9; i++) {
-			if (inv.getItem(i).isEmpty()) return i;
-		}
-		return -1;
 	}
 
 	private void fail(String reason) {

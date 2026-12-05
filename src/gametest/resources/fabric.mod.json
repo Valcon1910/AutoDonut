@@ -1,0 +1,12 @@
+{
+	"schemaVersion": 1,
+	"id": "autodonut-gametest",
+	"version": "1.0.0",
+	"name": "AutoDonut game tests",
+	"environment": "*",
+	"entrypoints": {
+		"main": ["com.autodonut.test.MockDonutServer"],
+		"fabric-client-gametest": ["com.autodonut.test.AutoAuctionClientTest"]
+	},
+	"depends": { "autodonut": "*" }
+}

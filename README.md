@@ -22,7 +22,7 @@ runs `/ah sell <price>`, then puts your selected slot back.
 
 **Safety tab** — everything is randomised so actions don't happen on a fixed rhythm:
 - random delay between listings (min/max), reaction time after picking an item up
-- hourly listing cap, optional random multi-minute breaks
+- optional random multi-minute breaks
 - pauses while a menu or chat is open
 - pauses if the server refuses a listing, or if the same listing keeps failing
 - optionally only runs on Donut SMP

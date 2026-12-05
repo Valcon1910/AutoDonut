@@ -8,6 +8,8 @@
 		"ClientPacketListenerMixin",
 		"AbstractContainerScreenAccessor",
 		"GuiMixin",
+		"MinecraftMixin",
+		"MultiPlayerGameModeMixin",
 		"JadeOverlayMixin",
 		"JadeTickMixin"
 	],

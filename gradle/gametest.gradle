@@ -1,0 +1,11 @@
+// End-to-end client tests: ./gradlew runClientGameTest -Pgametest
+// They start a real client and world, so they only run when asked for and never touch the mod jar.
+fabricApi {
+	configureTests {
+		createSourceSet = true
+		modId = "autodonut-gametest"
+		enableGameTests = false
+		enableClientGameTests = true
+		eula = true
+	}
+}

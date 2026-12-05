@@ -85,16 +85,23 @@ public final class ItemIndex {
 	// builtInRegistryHolder() is marked deprecated by Mojang but is the supported way to read an item's tags here.
 	@SuppressWarnings("deprecation")
 	public static Set<String> tagsOf(ItemStack stack) {
-		Set<String> tags = new HashSet<>();
-		stack.getItem().builtInRegistryHolder().tags().forEach(t -> tags.add(t.location().toString()));
-		return tags;
+		// Tags only change when the server resends them (clearTags), so each item's set is built once
+		// instead of every tick for every slot and rule.
+		return TAG_CACHE.computeIfAbsent(stack.getItem(), item -> {
+			Set<String> tags = new HashSet<>();
+			item.builtInRegistryHolder().tags().forEach(t -> tags.add(t.location().toString()));
+			return java.util.Collections.unmodifiableSet(tags);
+		});
 	}
+
+	private static final Map<Item, Set<String>> TAG_CACHE = new java.util.IdentityHashMap<>();
 
 	/** All item tags with one example item each; rebuilt when the server's tags change. */
 	private static Map<String, ItemStack> tagExamples;
 
 	public static void clearTags() {
 		tagExamples = null;
+		TAG_CACHE.clear();
 	}
 
 	private static Map<String, ItemStack> tagExamples() {

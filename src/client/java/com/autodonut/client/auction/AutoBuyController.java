@@ -78,6 +78,11 @@ public final class AutoBuyController {
 	 * {@code player.containerMenu} still receives the slots and accepts clicks.
 	 */
 	private Screen phantom;
+	/**
+	 * A buy confirmation dialog ("Are you sure?" No / Yes) laid out off screen and answered there,
+	 * so it never flashes up. Kept apart from {@link #phantom}: the auction menu stays open under it.
+	 */
+	private Screen phantomDialog;
 	/** Set when the player opened a screen of their own mid-check; the check ends next tick. */
 	private boolean playerTookOver;
 	/** Last moment the player was moving; checks only start after standing still for a moment. */
@@ -92,6 +97,9 @@ public final class AutoBuyController {
 	private long boughtPrice;
 	private boolean serverBought;
 	private boolean serverRefused;
+	private long boughtMessageAt;
+	/** How long to keep the menu open for the bought item to arrive after the server reported it. */
+	private static final long ARRIVAL_WAIT_MS = 1500;
 	/** The server said the listing was already gone. */
 	private boolean gone;
 	/** How many of the bought item were in the inventory when the listing was clicked. */
@@ -132,6 +140,7 @@ public final class AutoBuyController {
 	 * closes or replaces its menu), otherwise the current screen.
 	 */
 	private Screen view(Minecraft mc) {
+		if (phantomDialog != null) return phantomDialog;
 		if (phantom != null) {
 			LocalPlayer player = mc.player;
 			if (player == null || !(phantom instanceof AbstractContainerScreen<?> c) || c.getMenu() != player.containerMenu) {
@@ -155,6 +164,18 @@ public final class AutoBuyController {
 	public boolean onSetScreen(Screen screen) {
 		Minecraft mc = Minecraft.getInstance();
 		LocalPlayer player = mc.player;
+		if (screen != null && phase == Phase.AWAIT_CONFIRM && player != null && AutoDonutConfig.get().confirmInBackground
+				&& !(screen instanceof AbstractContainerScreen<?>) && !(screen instanceof ChatScreen) && !(screen instanceof AutoDonutScreen)) {
+			try {
+				screen.init(mc.getWindow().getGuiScaledWidth(), mc.getWindow().getGuiScaledHeight());
+				if (looksLikeConfirm(screen)) {
+					phantomDialog = screen;
+					return true;
+				}
+			} catch (RuntimeException ignored) {
+				// Couldn't lay it out off screen: let it open normally.
+			}
+		}
 		if (screen instanceof AbstractContainerScreen<?> container && player != null && busy()
 				&& AutoDonutConfig.get().confirmInBackground
 				&& container.getMenu() == player.containerMenu && player.containerMenu != player.inventoryMenu) {
@@ -225,6 +246,7 @@ public final class AutoBuyController {
 	}
 
 	public void reset() {
+		phantomDialog = null;
 		closePhantom(Minecraft.getInstance().player);
 		playerTookOver = false;
 		setPhase(Phase.IDLE);
@@ -614,9 +636,14 @@ public final class AutoBuyController {
 			if (button != null) {
 				button.onPress(new MouseButtonInfo(InputConstants.MOUSE_BUTTON_LEFT, 0));
 				clicked = true;
+				if (open == phantomDialog) phantomDialog = null;
 			}
 		}
 		if (!clicked) {
+			if (open == phantomDialog) {
+				phantomDialog = null;
+				mc.gui.setScreen(open);
+			}
 			notifyPlayer(player, "Couldn't find the confirm button for Auto Buy, confirm it yourself if you want it.");
 			// Leave the menu to the player.
 			nextCheckAt.put(rule, now + humanizer.between(rule.speed.minMs, rule.speed.maxMs) + 5000);
@@ -631,11 +658,17 @@ public final class AutoBuyController {
 
 	private void tickResult(Minecraft mc, LocalPlayer player, AutoDonutConfig cfg, long now) {
 		if (!serverBought && !serverRefused && now < phaseUntil) return;
+		boolean arrived = boughtItemId != null && inventoryCount(player, boughtItemId) > invBefore;
+		if (serverBought && !arrived && now - boughtMessageAt < ARRIVAL_WAIT_MS) {
+			// The server says "You bought" before it sends the item, and sends the item through the
+			// auction menu. Closing that menu now would make the game drop the update and the item
+			// would stay invisible until a resync, so wait for it to show up first.
+			return;
+		}
 		BuyRule r = rule;
 		abort(mc);
 		// Only a confirmed purchase counts: the server said so, or the item actually arrived. A listing
 		// someone else took first (or that vanished) is skipped and the search carries on right away.
-		boolean arrived = boughtItemId != null && inventoryCount(player, boughtItemId) > invBefore;
 		if (!serverRefused && (gone || !(serverBought || arrived))) {
 			nextCheckAt.put(r, now + humanizer.between(300, 900));
 			status = "Listing was taken, continuing";
@@ -706,6 +739,7 @@ public final class AutoBuyController {
 		for (String w : SUCCESS_WORDS) {
 			if (lower.contains(w)) {
 				serverBought = true;
+				boughtMessageAt = System.currentTimeMillis();
 				return;
 			}
 		}
