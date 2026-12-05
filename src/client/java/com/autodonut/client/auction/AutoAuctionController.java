@@ -159,6 +159,9 @@ public final class AutoAuctionController {
 	private long nextAllowedAt;
 	private long pausedUntil;
 	private long lastCommandAt;
+	/** Last sell command sent and everything the server said right after it (for the failure message). */
+	private String sentCommand = "";
+	private String serverReply = "";
 	private AuctionRule rule;
 	private int slot = -1;
 	/** How the item is currently "held" for the server: 0 = not, 1 = server-side slot switch, 2 = swapped. */
@@ -791,6 +794,8 @@ public final class AutoAuctionController {
 		listedCount = held.getCount();
 		lastCommandAt = now;
 		inFlightSince = now;
+		serverReply = "";
+		sentCommand = command;
 		player.connection.sendCommand(command);
 
 		serverConfirmed = false;
@@ -1031,6 +1036,8 @@ public final class AutoAuctionController {
 		boolean unchanged = !serverConfirmed && !held.isEmpty()
 				&& ItemIndex.idOf(held.getItem()).equals(listedItemId) && held.getCount() == listedCount;
 		if (unchanged) {
+			notifyPlayer(player, "/" + sentCommand + " didn't list the item. "
+					+ (serverReply.isEmpty() ? "The server didn't reply and no confirm menu opened." : "Server said: " + serverReply));
 			int count = failures.merge(rule, 1, Integer::sum);
 			if (count >= 2) {
 				rulePausedUntil.put(rule, now + FAILURE_PAUSE_MS);
@@ -1073,6 +1080,8 @@ public final class AutoAuctionController {
 			slotsFullUntil = 0;
 		}
 		if (lastCommandAt == 0 || now - lastCommandAt > 6000) return;
+		// Remember what the server answered, to explain a listing that didn't go through.
+		if (serverReply.length() < 200) serverReply += (serverReply.isEmpty() ? "" : " | ") + message.getString();
 		for (String w : THROTTLE_WORDS) {
 			if (lower.contains(w)) {
 				lagFor(now, 10_000, "Commands are being blocked (server lag)");
