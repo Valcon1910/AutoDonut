@@ -722,7 +722,7 @@ public final class AutoAuctionController {
 	private void tickSplitting(Minecraft mc, LocalPlayer player, long now) {
 		if (now < phaseUntil) return;
 		if (!settle(player, now)) return;
-		if (player.containerMenu != player.inventoryMenu) {
+		if (!clearStaleMenu(player)) {
 			reset();
 			return;
 		}
@@ -786,7 +786,7 @@ public final class AutoAuctionController {
 		// number key) and swap it back afterwards. Donut ignored a server-only slot switch, so only
 		// the item already in hand ever got listed ("waiting for confirmation", nothing appearing).
 		// A swap works for any inventory slot, hotbar or not.
-		if (player.containerMenu != player.inventoryMenu) return false;
+		if (!clearStaleMenu(player)) return false;
 		if (!InventoryActions.swap(Minecraft.getInstance(), menuSlot(slot), heldSlot)) return false;
 		handMode = 2;
 		return true;
@@ -1246,6 +1246,19 @@ public final class AutoAuctionController {
 	private boolean stillMatches(ItemStack stack) {
 		return rule != null && !stack.isEmpty() && (rule == quickRule || AutoDonutConfig.get().rules.contains(rule))
 				&& rule.matches(ItemIndex.idOf(stack.getItem()), ItemIndex.tagsOf(stack), stack.getCount());
+	}
+
+	/**
+	 * A server menu can stay open client-side with no screen showing it (a confirm menu the server
+	 * never closed, a phantom left over). Inventory swaps then go nowhere, so every listing from the
+	 * main inventory failed until the player rejoined. Close such a leftover; keep a real one.
+	 */
+	private boolean clearStaleMenu(LocalPlayer player) {
+		if (player.containerMenu == player.inventoryMenu) return true;
+		if (Minecraft.getInstance().gui.screen() != null) return false;
+		phantom = null;
+		player.closeContainer();
+		return player.containerMenu == player.inventoryMenu;
 	}
 
 	private void fail(String reason) {
