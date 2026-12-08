@@ -165,6 +165,9 @@ public final class AutoAuctionController {
 	private long nextAllowedAt;
 	private long pausedUntil;
 	private long lastCommandAt;
+	/** When /ah sell was last sent; never cleared, unlike lastCommandAt. */
+	private long lastSellSentAt;
+	private static final long SELL_GAP_MS = 15_000;
 	/** Last sell command sent and everything the server said right after it (for the failure message). */
 	private String sentCommand = "";
 	private String serverReply = "";
@@ -591,6 +594,12 @@ public final class AutoAuctionController {
 			status = "Next listing in " + seconds(nextAllowedAt - now);
 			return;
 		}
+		if (now - lastSellSentAt < SELL_GAP_MS) {
+			// Donut silently ignores an /ah sell sent too soon after the previous one, and each
+			// ignored try seems to restart its timer, so quick retries never got through.
+			status = "Auction house cooldown " + seconds(lastSellSentAt + SELL_GAP_MS - now);
+			return;
+		}
 		if (moving(Minecraft.getInstance(), player)) lastMovedAt = now;
 		if (cfg.auctionWaitStill && now - lastMovedAt < 600) {
 			status = "Ready, waiting until you stand still";
@@ -866,7 +875,7 @@ public final class AutoAuctionController {
 			// player would; sent in the same instant, Donut could still see the old hand. A swap
 			// also waits a full round trip, so a click the server refused has been undone by then.
 			long wait = Math.round(humanizer.between(180, 380) * cfg.speedFactor());
-			if (handMode == 2) wait = Math.max(wait, Math.min(2_500, ping * 2L + 250));
+			if (handMode == 2) wait = Math.max(wait, Math.max(1_000, Math.min(2_500, ping * 2L + 250)));
 			phaseUntil = now + wait;
 			probeSentAt = 0;
 			probeTries = 0;
@@ -919,6 +928,7 @@ public final class AutoAuctionController {
 		listedItemId = ItemIndex.idOf(held.getItem());
 		listedCount = held.getCount();
 		lastCommandAt = now;
+		lastSellSentAt = now;
 		inFlightSince = now;
 		serverReply = "";
 		screensSeen = "";
