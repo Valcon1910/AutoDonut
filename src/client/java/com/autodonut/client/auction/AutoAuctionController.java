@@ -98,6 +98,7 @@ public final class AutoAuctionController {
 	}
 	/** Latest ping to the server (ms) from the player list, and the moment severe lag was last seen. */
 	private int ping;
+	private int verifyTries, swapRetries, playerPick = -1;
 	private long laggingUntil;
 	private boolean lagging;
 
@@ -758,6 +759,7 @@ public final class AutoAuctionController {
 			return;
 		}
 		setPhase(Phase.PRE_SEND);
+		swapRetries = 0;
 		phaseUntil = now + Math.round(humanizer.handling() * AutoDonutConfig.get().speedFactor());
 		status = "Preparing listing";
 	}
@@ -787,6 +789,10 @@ public final class AutoAuctionController {
 		// the item already in hand ever got listed ("waiting for confirmation", nothing appearing).
 		// A swap works for any inventory slot, hotbar or not.
 		if (!clearStaleMenu(player)) return false;
+		// Make sure the server holds the same hotbar slot the client shows. Key handling is paused
+		// while a listing runs, so a scroll just before could leave the server on another slot and
+		// /ah would list whatever (or nothing) was there.
+		selectSlot(player, heldSlot);
 		if (!InventoryActions.swap(Minecraft.getInstance(), menuSlot(slot), heldSlot)) return false;
 		handMode = 2;
 		return true;
@@ -820,9 +826,11 @@ public final class AutoAuctionController {
 				if (!InventoryActions.swap(mc, menuSlot(slot), heldSlot)) {
 					com.autodonut.AutoDonut.LOGGER.warn("Couldn't swap the listed item's slot back");
 				}
+				if (playerPick >= 0 && playerPick != player.getInventory().getSelectedSlot()) selectSlot(player, playerPick);
 			}
 		}
 		handMode = 0;
+		playerPick = -1;
 	}
 
 	/** The stack the server will treat as held while {@link #putInHand} is in effect. */
@@ -853,9 +861,36 @@ public final class AutoAuctionController {
 				return;
 			}
 			// Give the server a moment to see the item in hand before typing the command, like a
-			// player would; sent in the same instant, Donut could still see the old hand.
-			phaseUntil = now + Math.round(humanizer.between(180, 380) * cfg.speedFactor());
-			status = "Holding the item";
+			// player would; sent in the same instant, Donut could still see the old hand. A swap
+			// also waits a full round trip, so a click the server refused has been undone by then.
+			long wait = Math.round(humanizer.between(180, 380) * cfg.speedFactor());
+			if (handMode == 2) wait = Math.max(wait, Math.min(2_500, ping * 2L + 250));
+			phaseUntil = now + wait;
+			verifyTries = 0;
+			status = handMode == 2 ? "Checking the item is in hand" : "Holding the item";
+			return;
+		}
+		if (handMode == 2 && !inHandVerified(player)) {
+			// The server refused or undid the swap: the hand doesn't hold the item, so /ah would
+			// list nothing (or the wrong item). Never send the command without the item in hand.
+			if (++verifyTries <= 3) {
+				phaseUntil = now + Math.min(2_500, ping * 2L + 300);
+				status = "Waiting for the item to reach your hand";
+				return;
+			}
+			ItemStack back = player.getInventory().getItem(slot);
+			if (!back.isEmpty() && stillMatches(back)) {
+				// The swap never happened server-side: everything is where it was, try once more.
+				handMode = 0;
+				if (swapRetries++ < 1) {
+					phaseUntil = now + humanizer.between(600, 1200);
+					status = "Retrying: the item didn't reach your hand";
+					return;
+				}
+				fail("The server didn't move the item into your hand");
+				return;
+			}
+			fail("The item didn't reach your hand, so nothing was listed");
 			return;
 		}
 		if (!stillMatches(sourceStack(player))) {
@@ -1253,6 +1288,20 @@ public final class AutoAuctionController {
 	 * never closed, a phantom left over). Inventory swaps then go nowhere, so every listing from the
 	 * main inventory failed until the player rejoined. Close such a leftover; keep a real one.
 	 */
+	/** The item is in the selected hotbar slot, the server holds that slot, and nothing is on the cursor. */
+	private boolean inHandVerified(LocalPlayer player) {
+		Inventory inv = player.getInventory();
+		if (inv.getSelectedSlot() != heldSlot) {
+			// The selection changed (a scroll got through): hold the swapped slot again for the
+			// listing and give the player their choice back once the item is swapped back.
+			playerPick = inv.getSelectedSlot();
+			selectSlot(player, heldSlot);
+		}
+		if (!player.containerMenu.getCarried().isEmpty()) return false;
+		ItemStack hand = inv.getItem(heldSlot);
+		return !hand.isEmpty() && stillMatches(hand);
+	}
+
 	private boolean clearStaleMenu(LocalPlayer player) {
 		if (player.containerMenu == player.inventoryMenu) return true;
 		if (Minecraft.getInstance().gui.screen() != null) return false;
