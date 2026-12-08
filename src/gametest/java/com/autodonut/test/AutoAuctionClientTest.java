@@ -118,6 +118,10 @@ public final class AutoAuctionClientTest implements FabricClientGameTest {
 			MockDonutServer.useDialog = true;
 			buyStandingStill(ctx, "dialog");
 			ctx.runOnClient(mc -> AutoDonutConfig.get().autoBuyEnabled = false);
+			ctx.runOnClient(mc -> mc.getDebugOverlay().toggleProfilerChart());
+			ctx.waitTicks(60);
+			ctx.takeScreenshot("profiler-donut");
+			ctx.runOnClient(mc -> mc.getDebugOverlay().toggleProfilerChart());
 			System.out.println("[AutoDonutTest] PASSED");
 		}
 	}

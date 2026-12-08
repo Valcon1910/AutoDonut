@@ -13,7 +13,9 @@
 		"MultiPlayerGameModeMixin",
 		"MultiPlayerGameModeAccessor",
 		"JadeOverlayMixin",
-		"JadeTickMixin"
+		"JadeTickMixin",
+		"ProfilerPieChartMixin",
+		"GuiProfilerChartRendererMixin"
 	],
 	"injectors": { "defaultRequire": 1 }
 }
