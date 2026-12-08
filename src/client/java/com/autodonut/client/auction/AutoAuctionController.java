@@ -167,7 +167,9 @@ public final class AutoAuctionController {
 	private long lastCommandAt;
 	/** When /ah sell was last sent; never cleared, unlike lastCommandAt. */
 	private long lastSellSentAt;
-	private static final long SELL_GAP_MS = 15_000;
+	private static final long SELL_GAP_BASE_MS = 30_000, SELL_GAP_MAX_MS = 180_000;
+	/** Gap before the next /ah sell; doubles each time Donut ignores one, resets on a listing. */
+	private long sellGapMs = SELL_GAP_BASE_MS;
 	/** Last sell command sent and everything the server said right after it (for the failure message). */
 	private String sentCommand = "";
 	private String serverReply = "";
@@ -413,6 +415,12 @@ public final class AutoAuctionController {
 	}
 
 	/** "Continue now" key: force-resets every timer and every paused / disabled item. */
+	/** For tests: forget the auction house cooldown. */
+	public void clearSellCooldown() {
+		lastSellSentAt = 0;
+		sellGapMs = SELL_GAP_BASE_MS;
+	}
+
 	public void skipWait() {
 		long now = System.currentTimeMillis();
 		nextAllowedAt = now;
@@ -594,10 +602,10 @@ public final class AutoAuctionController {
 			status = "Next listing in " + seconds(nextAllowedAt - now);
 			return;
 		}
-		if (now - lastSellSentAt < SELL_GAP_MS) {
+		if (now - lastSellSentAt < sellGapMs) {
 			// Donut silently ignores an /ah sell sent too soon after the previous one, and each
 			// ignored try seems to restart its timer, so quick retries never got through.
-			status = "Auction house cooldown " + seconds(lastSellSentAt + SELL_GAP_MS - now);
+			status = "Auction house cooldown " + seconds(lastSellSentAt + sellGapMs - now);
 			return;
 		}
 		if (moving(Minecraft.getInstance(), player)) lastMovedAt = now;
@@ -1074,6 +1082,9 @@ public final class AutoAuctionController {
 	}
 
 	private void retryFromStart(long now) {
+		// Donut ignores /ah sell without a word while its cooldown runs, and an ignored try seems
+		// to restart it: back off further each time instead of retrying on a fixed rhythm.
+		sellGapMs = Math.min(SELL_GAP_MAX_MS, sellGapMs * 2);
 		LocalPlayer player = Minecraft.getInstance().player;
 		if (player != null && !sentCommand.isEmpty()) {
 			notifyPlayer(player, "/" + sentCommand + " got no confirm prompt. "
@@ -1240,6 +1251,7 @@ public final class AutoAuctionController {
 		}
 		if (isListedMessage(lower)) {
 			serverConfirmed = true;
+			sellGapMs = SELL_GAP_BASE_MS;
 			if (rule != null) failures.remove(rule);
 			return;
 		}
