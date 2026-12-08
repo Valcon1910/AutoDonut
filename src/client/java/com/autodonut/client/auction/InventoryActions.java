@@ -5,6 +5,11 @@ import java.lang.reflect.Method;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.network.HashedStack;
+import net.minecraft.network.protocol.game.ServerboundContainerClickPacket;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.ContainerInput;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 
 import com.autodonut.AutoDonut;
 
@@ -24,6 +29,18 @@ public final class InventoryActions {
 		LocalPlayer player = mc.player;
 		if (player == null || player.containerMenu != player.inventoryMenu) return false;
 		return click(mc, player.inventoryMenu.containerId, menuSlot, hotbarSlot, "SWAP");
+	}
+
+	/**
+	 * Asks the server to resend the whole inventory. Sends a click outside the window with an
+	 * empty cursor (does nothing) under a state id the server won't match, which makes a vanilla
+	 * server answer with its full inventory instead of only the changes.
+	 */
+	public static void requestFullSync(LocalPlayer player) {
+		AbstractContainerMenu menu = player.inventoryMenu;
+		player.connection.send(new ServerboundContainerClickPacket(menu.containerId, menu.getStateId() ^ 0x5A5A5A,
+				(short) AbstractContainerMenu.SLOT_CLICKED_OUTSIDE, (byte) 0, ContainerInput.PICKUP,
+				new Int2ObjectOpenHashMap<>(), HashedStack.EMPTY));
 	}
 
 	/** Whether inventory clicks can be sent (the click method was found). */

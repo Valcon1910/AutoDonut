@@ -16,4 +16,9 @@ public abstract class ClientPacketListenerMixin {
 	private void autodonut$onPong(CallbackInfo ci) {
 		ServerProbe.onPong();
 	}
+
+	@Inject(method = "handleContainerContent", at = @At("TAIL"))
+	private void autodonut$onContainerContent(net.minecraft.network.protocol.game.ClientboundContainerSetContentPacket packet, CallbackInfo ci) {
+		if (packet.containerId() == 0) com.autodonut.client.auction.AutoAuctionController.get().onInventorySynced();
+	}
 }

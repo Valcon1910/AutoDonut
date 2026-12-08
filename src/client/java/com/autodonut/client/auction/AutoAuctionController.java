@@ -98,7 +98,9 @@ public final class AutoAuctionController {
 	}
 	/** Latest ping to the server (ms) from the player list, and the moment severe lag was last seen. */
 	private int ping;
-	private int verifyTries, swapRetries, playerPick = -1;
+	private int probeTries, swapRetries, playerPick = -1;
+	private long probeSentAt;
+	private volatile long syncedAt;
 	private long laggingUntil;
 	private boolean lagging;
 
@@ -866,31 +868,43 @@ public final class AutoAuctionController {
 			long wait = Math.round(humanizer.between(180, 380) * cfg.speedFactor());
 			if (handMode == 2) wait = Math.max(wait, Math.min(2_500, ping * 2L + 250));
 			phaseUntil = now + wait;
-			verifyTries = 0;
+			probeSentAt = 0;
+			probeTries = 0;
 			status = handMode == 2 ? "Checking the item is in hand" : "Holding the item";
 			return;
 		}
-		if (handMode == 2 && !inHandVerified(player)) {
-			// The server refused or undid the swap: the hand doesn't hold the item, so /ah would
-			// list nothing (or the wrong item). Never send the command without the item in hand.
-			if (++verifyTries <= 3) {
-				phaseUntil = now + Math.min(2_500, ping * 2L + 300);
-				status = "Waiting for the item to reach your hand";
-				return;
-			}
-			ItemStack back = player.getInventory().getItem(slot);
-			if (!back.isEmpty() && stillMatches(back)) {
-				// The swap never happened server-side: everything is where it was, try once more.
-				handMode = 0;
-				if (swapRetries++ < 1) {
-					phaseUntil = now + humanizer.between(600, 1200);
-					status = "Retrying: the item didn't reach your hand";
+		if (handMode == 2 && syncedAt <= probeSentAt) {
+			// Ask the server for its own copy of the inventory: what the client shows can be a
+			// guess the server never agreed to (an anti-cheat may cancel the swap without saying so).
+			if (probeSentAt == 0 || now - probeSentAt > Math.min(3_000, ping * 2L + 700)) {
+				if (probeTries++ >= 3) {
+					fail("The server never confirmed your inventory, so nothing was listed");
 					return;
 				}
-				fail("The server didn't move the item into your hand");
+				if (!player.containerMenu.getCarried().isEmpty() || player.containerMenu != player.inventoryMenu) {
+					fail("Couldn't check the item with the server");
+					return;
+				}
+				probeSentAt = now;
+				InventoryActions.requestFullSync(player);
+			}
+			phaseUntil = now + 50;
+			status = "Checking the item with the server";
+			return;
+		}
+		if (handMode == 2 && !inHandVerified(player)) {
+			// The server's own inventory says the item isn't in hand: /ah would list nothing.
+			com.autodonut.AutoDonut.LOGGER.warn("Server inventory: hand slot {} holds {}, item slot {} holds {}",
+					heldSlot, player.getInventory().getItem(heldSlot), slot, player.getInventory().getItem(slot));
+			ItemStack back = player.getInventory().getItem(slot);
+			handMode = 0;
+			if (!back.isEmpty() && stillMatches(back) && swapRetries++ < 1) {
+				// The server never made the swap: everything is where it was, try once more.
+				phaseUntil = now + humanizer.between(800, 1500);
+				status = "Retrying: the server didn't move the item";
 				return;
 			}
-			fail("The item didn't reach your hand, so nothing was listed");
+			fail("The server didn't move the item into your hand (its inventory disagrees), so nothing was listed");
 			return;
 		}
 		if (!stillMatches(sourceStack(player))) {
@@ -1288,6 +1302,11 @@ public final class AutoAuctionController {
 	 * never closed, a phantom left over). Inventory swaps then go nowhere, so every listing from the
 	 * main inventory failed until the player rejoined. Close such a leftover; keep a real one.
 	 */
+	/** Called when the server sends the player's whole inventory (window 0). */
+	public void onInventorySynced() {
+		syncedAt = System.currentTimeMillis();
+	}
+
 	/** The item is in the selected hotbar slot, the server holds that slot, and nothing is on the cursor. */
 	private boolean inHandVerified(LocalPlayer player) {
 		Inventory inv = player.getInventory();
