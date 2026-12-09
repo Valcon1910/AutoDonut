@@ -103,6 +103,7 @@ public final class AutoAuctionController {
 	private int confirms;
 	/** Inventory slot a main-inventory item was moved to the hotbar from (-1 = none). */
 	private int moveFrom = -1;
+	private boolean inventoryClosed;
 	private volatile long syncedAt;
 	private long laggingUntil;
 	private boolean lagging;
@@ -891,6 +892,7 @@ public final class AutoAuctionController {
 			}
 			moveFrom = slot;
 			slot = target;
+			inventoryClosed = false;
 			probeSentAt = 0;
 			probeTries = 0;
 			confirms = 0;
@@ -935,6 +937,16 @@ public final class AutoAuctionController {
 		}
 		if (handMode == 0 && moveFrom >= 0 && !movedIntoHotbar(player)) {
 			moveUndone(player, now);
+			return;
+		}
+		if (handMode == 0 && moveFrom >= 0 && !inventoryClosed) {
+			// Inventory clicks make the server treat the inventory as open until it's closed, and
+			// Donut ignores /ah while it thinks so (no reply at all). A player always closes the
+			// inventory (E) before typing a command, so send that close, then wait a moment.
+			player.connection.send(new net.minecraft.network.protocol.game.ServerboundContainerClosePacket(player.inventoryMenu.containerId));
+			inventoryClosed = true;
+			phaseUntil = now + humanizer.between(300, 600);
+			status = "Closing the inventory";
 			return;
 		}
 		if (handMode == 0 && slot != player.getInventory().getSelectedSlot()) {
