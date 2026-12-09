@@ -101,6 +101,8 @@ public final class AutoAuctionController {
 	private int probeTries, swapRetries, playerPick = -1;
 	private long probeSentAt, nextProbeAt;
 	private int confirms;
+	/** Inventory slot a main-inventory item was moved to the hotbar from (-1 = none). */
+	private int moveFrom = -1;
 	private volatile long syncedAt;
 	private long laggingUntil;
 	private boolean lagging;
@@ -437,6 +439,7 @@ public final class AutoAuctionController {
 		setPhase(Phase.IDLE);
 		rule = null;
 		slot = -1;
+		moveFrom = -1;
 	}
 
 	/** Called when a world is joined. */
@@ -873,66 +876,75 @@ public final class AutoAuctionController {
 			status = "Stopping for a moment to list";
 			return;
 		}
-		if (handMode == 0 && slot != player.getInventory().getSelectedSlot()) {
-			if (!putInHand(player)) {
-				fail("Couldn't prepare the item for listing");
+		if (handMode == 0 && moveFrom < 0 && !Inventory.isHotbarSlot(slot)) {
+			// Step 1 for a main-inventory item: move it into the hotbar, exactly like hovering it
+			// and pressing a number key. From there it's listed like any hotbar item (step 2),
+			// which is the path that works on Donut. It isn't moved back afterwards.
+			if (!clearStaleMenu(player)) {
+				fail("Close the open menu to let Auto Auction list from your inventory");
 				return;
 			}
-			// Give the server a moment to see the item in hand before typing the command, like a
-			// player would; sent in the same instant, Donut could still see the old hand. A swap
-			// also waits a full round trip, so a click the server refused has been undone by then.
-			long wait = Math.round(humanizer.between(180, 380) * cfg.speedFactor());
-			if (handMode == 2) wait = Math.max(wait, Math.max(1_000, Math.min(2_500, ping * 2L + 250)));
-			phaseUntil = now + wait;
+			int target = hotbarTarget(player.getInventory());
+			if (!InventoryActions.swap(Minecraft.getInstance(), menuSlot(slot), target)) {
+				fail("Couldn't move the item to your hotbar");
+				return;
+			}
+			moveFrom = slot;
+			slot = target;
 			probeSentAt = 0;
 			probeTries = 0;
 			confirms = 0;
-			nextProbeAt = 0;
-			status = handMode == 2 ? "Checking the item is in hand" : "Holding the item";
+			nextProbeAt = now + Math.max(600, Math.min(2_000, ping * 2L + 250));
+			phaseUntil = now + 50;
+			status = "Moving the item to your hotbar";
 			return;
 		}
-		if (handMode == 2 && confirms < 2) {
-			// Ask the server for its own copy of the inventory, twice with a pause between: Donut
-			// can accept the swap and then put the item back a moment later when it lags, so one
-			// good answer isn't enough. /ah is only sent once the item has stayed in hand.
+		if (handMode == 0 && moveFrom >= 0 && confirms < 2) {
+			// Make sure the move stuck: ask the server for its own copy of the inventory twice, a
+			// moment apart, since Donut can put an item back a little later when it lags.
 			if (probeSentAt != 0 && syncedAt > probeSentAt) {
-				if (!inHandVerified(player)) {
-					movedBack(player, now);
+				if (!movedIntoHotbar(player)) {
+					moveUndone(player, now);
 					return;
 				}
 				confirms++;
 				probeSentAt = 0;
-				nextProbeAt = now + humanizer.between(1000, 1500);
-				if (confirms < 2) {
-					phaseUntil = now + 50;
-					status = "Making sure the item stays in hand";
-					return;
-				}
-			} else {
-				if (probeSentAt == 0 && now < nextProbeAt) {
-					phaseUntil = now + 50;
-					return;
-				}
-				if (probeSentAt == 0 || now - probeSentAt > Math.min(3_000, ping * 2L + 700)) {
-					if (probeTries++ >= 4) {
-						fail("The server never confirmed your inventory, so nothing was listed");
-						return;
-					}
-					if (!player.containerMenu.getCarried().isEmpty() || player.containerMenu != player.inventoryMenu) {
-						fail("Couldn't check the item with the server");
-						return;
-					}
-					probeSentAt = now;
-					InventoryActions.requestFullSync(player);
-				}
+				nextProbeAt = now + humanizer.between(700, 1200);
 				phaseUntil = now + 50;
-				if (confirms == 0) status = "Checking the item with the server";
+				status = "Making sure the item stays in your hotbar";
 				return;
 			}
+			if (probeSentAt == 0 && now < nextProbeAt) {
+				phaseUntil = now + 50;
+				return;
+			}
+			if (probeSentAt == 0 || now - probeSentAt > Math.min(3_000, ping * 2L + 700)) {
+				if (probeTries++ >= 4) {
+					fail("The server never confirmed your inventory, so nothing was listed");
+					return;
+				}
+				if (!player.containerMenu.getCarried().isEmpty() || player.containerMenu != player.inventoryMenu) {
+					fail("Couldn't check the item with the server");
+					return;
+				}
+				probeSentAt = now;
+				InventoryActions.requestFullSync(player);
+			}
+			phaseUntil = now + 50;
+			return;
 		}
-		if (handMode == 2 && !inHandVerified(player)) {
-			// Moved back after it was confirmed: never send /ah with an empty hand.
-			movedBack(player, now);
+		if (handMode == 0 && moveFrom >= 0 && !movedIntoHotbar(player)) {
+			moveUndone(player, now);
+			return;
+		}
+		if (handMode == 0 && slot != player.getInventory().getSelectedSlot()) {
+			// Step 2: select the item's hotbar slot for real, give the server a moment, then /ah.
+			if (!putInHand(player)) {
+				fail("Couldn't prepare the item for listing");
+				return;
+			}
+			phaseUntil = now + Math.round(humanizer.between(250, 450) * cfg.speedFactor());
+			status = "Holding the item";
 			return;
 		}
 		if (!stillMatches(sourceStack(player))) {
@@ -1332,6 +1344,36 @@ public final class AutoAuctionController {
 	 * never closed, a phantom left over). Inventory swaps then go nowhere, so every listing from the
 	 * main inventory failed until the player rejoined. Close such a leftover; keep a real one.
 	 */
+	/** A free hotbar slot if there is one, otherwise the one after the selected slot. */
+	private static int hotbarTarget(Inventory inv) {
+		int selected = inv.getSelectedSlot();
+		if (inv.getItem(selected).isEmpty()) return selected;
+		for (int i = 0; i < 9; i++) {
+			if (inv.getItem(i).isEmpty()) return i;
+		}
+		return (selected + 1) % 9;
+	}
+
+	private boolean movedIntoHotbar(LocalPlayer player) {
+		ItemStack s = player.getInventory().getItem(slot);
+		return player.containerMenu.getCarried().isEmpty() && !s.isEmpty() && stillMatches(s);
+	}
+
+	/** The server put the item back: try the move again a few times, then stop. */
+	private void moveUndone(LocalPlayer player, long now) {
+		com.autodonut.AutoDonut.LOGGER.warn("Server inventory: hotbar slot {} holds {}, inventory slot {} holds {}",
+				slot, player.getInventory().getItem(slot), moveFrom, player.getInventory().getItem(moveFrom));
+		ItemStack back = player.getInventory().getItem(moveFrom);
+		if (!back.isEmpty() && stillMatches(back) && swapRetries++ < 3) {
+			slot = moveFrom;
+			moveFrom = -1;
+			phaseUntil = now + humanizer.between(1000, 2000);
+			status = "The server moved the item back, trying again";
+			return;
+		}
+		fail("The server kept moving the item back (lag), so nothing was listed");
+	}
+
 	/** The server put the item back (or never took it): retry the swap a few times, then stop. */
 	private void movedBack(LocalPlayer player, long now) {
 		com.autodonut.AutoDonut.LOGGER.warn("Server inventory: hand slot {} holds {}, item slot {} holds {}",
