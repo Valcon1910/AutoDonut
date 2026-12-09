@@ -99,7 +99,8 @@ public final class AutoAuctionController {
 	/** Latest ping to the server (ms) from the player list, and the moment severe lag was last seen. */
 	private int ping;
 	private int probeTries, swapRetries, playerPick = -1;
-	private long probeSentAt;
+	private long probeSentAt, nextProbeAt;
+	private int confirms;
 	private volatile long syncedAt;
 	private long laggingUntil;
 	private boolean lagging;
@@ -165,11 +166,6 @@ public final class AutoAuctionController {
 	private long nextAllowedAt;
 	private long pausedUntil;
 	private long lastCommandAt;
-	/** When /ah sell was last sent; never cleared, unlike lastCommandAt. */
-	private long lastSellSentAt;
-	private static final long SELL_GAP_BASE_MS = 30_000, SELL_GAP_MAX_MS = 180_000;
-	/** Gap before the next /ah sell; doubles each time Donut ignores one, resets on a listing. */
-	private long sellGapMs = SELL_GAP_BASE_MS;
 	/** Last sell command sent and everything the server said right after it (for the failure message). */
 	private String sentCommand = "";
 	private String serverReply = "";
@@ -415,12 +411,6 @@ public final class AutoAuctionController {
 	}
 
 	/** "Continue now" key: force-resets every timer and every paused / disabled item. */
-	/** For tests: forget the auction house cooldown. */
-	public void clearSellCooldown() {
-		lastSellSentAt = 0;
-		sellGapMs = SELL_GAP_BASE_MS;
-	}
-
 	public void skipWait() {
 		long now = System.currentTimeMillis();
 		nextAllowedAt = now;
@@ -600,12 +590,6 @@ public final class AutoAuctionController {
 		}
 		if (now < nextAllowedAt) {
 			status = "Next listing in " + seconds(nextAllowedAt - now);
-			return;
-		}
-		if (now - lastSellSentAt < sellGapMs) {
-			// Donut silently ignores an /ah sell sent too soon after the previous one, and each
-			// ignored try seems to restart its timer, so quick retries never got through.
-			status = "Auction house cooldown " + seconds(lastSellSentAt + sellGapMs - now);
 			return;
 		}
 		if (moving(Minecraft.getInstance(), player)) lastMovedAt = now;
@@ -887,41 +871,53 @@ public final class AutoAuctionController {
 			phaseUntil = now + wait;
 			probeSentAt = 0;
 			probeTries = 0;
+			confirms = 0;
+			nextProbeAt = 0;
 			status = handMode == 2 ? "Checking the item is in hand" : "Holding the item";
 			return;
 		}
-		if (handMode == 2 && syncedAt <= probeSentAt) {
-			// Ask the server for its own copy of the inventory: what the client shows can be a
-			// guess the server never agreed to (an anti-cheat may cancel the swap without saying so).
-			if (probeSentAt == 0 || now - probeSentAt > Math.min(3_000, ping * 2L + 700)) {
-				if (probeTries++ >= 3) {
-					fail("The server never confirmed your inventory, so nothing was listed");
+		if (handMode == 2 && confirms < 2) {
+			// Ask the server for its own copy of the inventory, twice with a pause between: Donut
+			// can accept the swap and then put the item back a moment later when it lags, so one
+			// good answer isn't enough. /ah is only sent once the item has stayed in hand.
+			if (probeSentAt != 0 && syncedAt > probeSentAt) {
+				if (!inHandVerified(player)) {
+					movedBack(player, now);
 					return;
 				}
-				if (!player.containerMenu.getCarried().isEmpty() || player.containerMenu != player.inventoryMenu) {
-					fail("Couldn't check the item with the server");
+				confirms++;
+				probeSentAt = 0;
+				nextProbeAt = now + humanizer.between(1000, 1500);
+				if (confirms < 2) {
+					phaseUntil = now + 50;
+					status = "Making sure the item stays in hand";
 					return;
 				}
-				probeSentAt = now;
-				InventoryActions.requestFullSync(player);
-			}
-			phaseUntil = now + 50;
-			status = "Checking the item with the server";
-			return;
-		}
-		if (handMode == 2 && !inHandVerified(player)) {
-			// The server's own inventory says the item isn't in hand: /ah would list nothing.
-			com.autodonut.AutoDonut.LOGGER.warn("Server inventory: hand slot {} holds {}, item slot {} holds {}",
-					heldSlot, player.getInventory().getItem(heldSlot), slot, player.getInventory().getItem(slot));
-			ItemStack back = player.getInventory().getItem(slot);
-			handMode = 0;
-			if (!back.isEmpty() && stillMatches(back) && swapRetries++ < 1) {
-				// The server never made the swap: everything is where it was, try once more.
-				phaseUntil = now + humanizer.between(800, 1500);
-				status = "Retrying: the server didn't move the item";
+			} else {
+				if (probeSentAt == 0 && now < nextProbeAt) {
+					phaseUntil = now + 50;
+					return;
+				}
+				if (probeSentAt == 0 || now - probeSentAt > Math.min(3_000, ping * 2L + 700)) {
+					if (probeTries++ >= 4) {
+						fail("The server never confirmed your inventory, so nothing was listed");
+						return;
+					}
+					if (!player.containerMenu.getCarried().isEmpty() || player.containerMenu != player.inventoryMenu) {
+						fail("Couldn't check the item with the server");
+						return;
+					}
+					probeSentAt = now;
+					InventoryActions.requestFullSync(player);
+				}
+				phaseUntil = now + 50;
+				if (confirms == 0) status = "Checking the item with the server";
 				return;
 			}
-			fail("The server didn't move the item into your hand (its inventory disagrees), so nothing was listed");
+		}
+		if (handMode == 2 && !inHandVerified(player)) {
+			// Moved back after it was confirmed: never send /ah with an empty hand.
+			movedBack(player, now);
 			return;
 		}
 		if (!stillMatches(sourceStack(player))) {
@@ -936,7 +932,6 @@ public final class AutoAuctionController {
 		listedItemId = ItemIndex.idOf(held.getItem());
 		listedCount = held.getCount();
 		lastCommandAt = now;
-		lastSellSentAt = now;
 		inFlightSince = now;
 		serverReply = "";
 		screensSeen = "";
@@ -1082,9 +1077,6 @@ public final class AutoAuctionController {
 	}
 
 	private void retryFromStart(long now) {
-		// Donut ignores /ah sell without a word while its cooldown runs, and an ignored try seems
-		// to restart it: back off further each time instead of retrying on a fixed rhythm.
-		sellGapMs = Math.min(SELL_GAP_MAX_MS, sellGapMs * 2);
 		LocalPlayer player = Minecraft.getInstance().player;
 		if (player != null && !sentCommand.isEmpty()) {
 			notifyPlayer(player, "/" + sentCommand + " got no confirm prompt. "
@@ -1251,7 +1243,6 @@ public final class AutoAuctionController {
 		}
 		if (isListedMessage(lower)) {
 			serverConfirmed = true;
-			sellGapMs = SELL_GAP_BASE_MS;
 			if (rule != null) failures.remove(rule);
 			return;
 		}
@@ -1324,6 +1315,20 @@ public final class AutoAuctionController {
 	 * never closed, a phantom left over). Inventory swaps then go nowhere, so every listing from the
 	 * main inventory failed until the player rejoined. Close such a leftover; keep a real one.
 	 */
+	/** The server put the item back (or never took it): retry the swap a few times, then stop. */
+	private void movedBack(LocalPlayer player, long now) {
+		com.autodonut.AutoDonut.LOGGER.warn("Server inventory: hand slot {} holds {}, item slot {} holds {}",
+				heldSlot, player.getInventory().getItem(heldSlot), slot, player.getInventory().getItem(slot));
+		ItemStack back = player.getInventory().getItem(slot);
+		handMode = 0;
+		if (!back.isEmpty() && stillMatches(back) && swapRetries++ < 3) {
+			phaseUntil = now + humanizer.between(1000, 2000);
+			status = "The server moved the item back, trying again";
+			return;
+		}
+		fail("The server kept moving the item back (lag), so nothing was listed");
+	}
+
 	/** Called when the server sends the player's whole inventory (window 0). */
 	public void onInventorySynced() {
 		syncedAt = System.currentTimeMillis();

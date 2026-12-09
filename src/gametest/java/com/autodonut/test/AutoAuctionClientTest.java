@@ -85,7 +85,7 @@ public final class AutoAuctionClientTest implements FabricClientGameTest {
 			ctx.runOnClient(mc -> AutoDonutConfig.get().auctionWaitStill = true);
 			MockDonutServer.lastSoldItem = null;
 			server.runCommand("item replace entity @a hotbar.5 with diamond 1");
-			ctx.runOnClient(mc -> { AutoAuctionController.get().clearSellCooldown(); AutoAuctionController.get().skipWait(); });
+			ctx.runOnClient(mc -> AutoAuctionController.get().skipWait());
 			ctx.getInput().holdKey(o -> o.keyUp);
 			ctx.waitTicks(80);
 			int whileWalking = MockDonutServer.sellCommands;
@@ -170,7 +170,7 @@ public final class AutoAuctionClientTest implements FabricClientGameTest {
 		server.runCommand("clear @a diamond");
 		server.runCommand("item replace entity @a " + diamondSlot + " with diamond 1");
 		ctx.waitTicks(3);
-		ctx.runOnClient(mc -> { AutoAuctionController.get().clearSellCooldown(); AutoAuctionController.get().skipWait(); });
+		ctx.runOnClient(mc -> AutoAuctionController.get().skipWait());
 
 		ctx.getInput().holdKey(o -> o.keyUp);
 		ctx.waitFor(mc -> {
