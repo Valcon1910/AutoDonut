@@ -44,7 +44,7 @@ import com.autodonut.client.ui.AutoDonutScreen;
 public final class AutoAuctionController {
 	private static final AutoAuctionController INSTANCE = new AutoAuctionController();
 	private static final long HOUR_MS = 60L * 60L * 1000L;
-	private static final long FAILURE_PAUSE_MS = 10L * 60L * 1000L;
+	private static final long FAILURE_PAUSE_MS = 3L * 60L * 1000L;
 	private static final long SERVER_REFUSAL_PAUSE_MS = 5L * 60L * 1000L;
 	private static final String[] REFUSAL_WORDS = {
 			"limit", "maximum", "too many", "cannot", "can't", "not allowed", "invalid", "you must"
@@ -858,6 +858,21 @@ public final class AutoAuctionController {
 			status = "Waits until you finish using an item";
 			return;
 		}
+		if (handMode == 0 && slot != player.getInventory().getSelectedSlot() && !Inventory.isHotbarSlot(slot)
+				&& (!settled(player) || player.isSprinting())) {
+			// Donut's anti-cheat undoes an inventory click made while moving or sprinting (the
+			// item snaps back), so a swap waits for a real stop: no giving up after 3s here.
+			if (player.isSprinting()) player.setSprinting(false);
+			if (now - phaseStartedAt > 8_000) {
+				reset();
+				nextAllowedAt = now + humanizer.between(1500, 3000);
+				status = "Waiting for you to stand still";
+				return;
+			}
+			phaseUntil = now + 50;
+			status = "Stopping for a moment to list";
+			return;
+		}
 		if (handMode == 0 && slot != player.getInventory().getSelectedSlot()) {
 			if (!putInHand(player)) {
 				fail("Couldn't prepare the item for listing");
@@ -1184,12 +1199,14 @@ public final class AutoAuctionController {
 		if (unchanged) {
 			notifyPlayer(player, "/" + sentCommand + " didn't list the item. "
 					+ (serverReply.isEmpty() ? "The server didn't reply and no confirm menu opened." : "Server said: " + serverReply));
-			int count = failures.merge(rule, 1, Integer::sum);
+			// Only a real answer from the server counts: silence is lag (or the item being moved
+			// back), and pausing the item for that left Auto Auction stuck until a rejoin.
+			int count = serverReply.isEmpty() ? 0 : failures.merge(rule, 1, Integer::sum);
 			if (count >= 2) {
 				rulePausedUntil.put(rule, now + FAILURE_PAUSE_MS);
 				failures.remove(rule);
 				notifyPlayer(player, "Listing " + held.getHoverName().getString()
-						+ " keeps failing, pausing that item for 10 minutes. Check the price and /ah.");
+						+ " keeps failing, pausing that item for 3 minutes (the \"continue now\" key resumes it). Check the price and /ah.");
 			}
 		} else {
 			failures.remove(rule);
