@@ -104,6 +104,9 @@ public final class AutoAuctionController {
 	/** Inventory slot a main-inventory item was moved to the hotbar from (-1 = none). */
 	private int moveFrom = -1;
 	private boolean inventoryClosed;
+	/** Size of the stack a split just made (in {@link #slot}), until the server confirms it; else 0. */
+	private int splitMade;
+	private int splitRetries;
 	private volatile long syncedAt;
 	private long laggingUntil;
 	private boolean lagging;
@@ -441,6 +444,7 @@ public final class AutoAuctionController {
 		rule = null;
 		slot = -1;
 		moveFrom = -1;
+		splitMade = 0;
 	}
 
 	/** Called when a world is joined. */
@@ -754,8 +758,35 @@ public final class AutoAuctionController {
 		}
 		slot = splitTarget;
 		splitTarget = -1;
+		// The split was inventory clicks, same as a move: confirm it with the server and close the
+		// inventory before /ah, or Donut ignores the command.
+		splitMade = splitAmount;
+		inventoryClosed = false;
+		probeSentAt = 0;
+		probeTries = 0;
+		confirms = 0;
+		nextProbeAt = now + Math.max(150, Math.min(2_000, ping * 2L + Math.round(120 * AutoDonutConfig.get().speedFactor())));
 		setPhase(Phase.REACTING);
 		phaseUntil = now + Math.round(humanizer.handling() * AutoDonutConfig.get().speedFactor());
+	}
+
+	/** Whether the split stack is still what the split made. */
+	private boolean splitStuck(LocalPlayer player) {
+		ItemStack s = player.getInventory().getItem(slot);
+		return s.getCount() == splitMade && stillMatches(s);
+	}
+
+	/** The server undid the split (lag): start over from scanning, a few times at most. */
+	private void splitUndone(long now) {
+		if (splitRetries++ >= 3) {
+			splitRetries = 0;
+			fail("The server kept undoing the split (lag), so nothing was listed");
+			return;
+		}
+		com.autodonut.AutoDonut.LOGGER.warn("[AutoDonut] Server undid the split in slot {}; retrying", slot);
+		reset();
+		nextAllowedAt = now + Math.round(humanizer.between(600, 1200) * AutoDonutConfig.get().speedFactor());
+		status = "The server undid the split (lag), retrying";
 	}
 
 	private void tickReacting(Minecraft mc, LocalPlayer player, long now) {
@@ -902,11 +933,15 @@ public final class AutoAuctionController {
 			status = "Moving the item to your hotbar";
 			return;
 		}
-		if (handMode == 0 && moveFrom >= 0 && confirms < 1) {
+		if (handMode == 0 && (moveFrom >= 0 || splitMade > 0) && confirms < 1) {
 			// Make sure the move stuck: ask the server for its own copy of the inventory.
 			if (probeSentAt != 0 && syncedAt > probeSentAt) {
-				if (!movedIntoHotbar(player)) {
+				if (moveFrom >= 0 && !movedIntoHotbar(player)) {
 					moveUndone(player, now);
+					return;
+				}
+				if (moveFrom < 0 && !splitStuck(player)) {
+					splitUndone(now);
 					return;
 				}
 				confirms++;
@@ -936,7 +971,11 @@ public final class AutoAuctionController {
 			moveUndone(player, now);
 			return;
 		}
-		if (handMode == 0 && moveFrom >= 0 && !inventoryClosed) {
+		if (handMode == 0 && moveFrom < 0 && splitMade > 0 && !splitStuck(player)) {
+			splitUndone(now);
+			return;
+		}
+		if (handMode == 0 && (moveFrom >= 0 || splitMade > 0) && !inventoryClosed) {
 			// Inventory clicks make the server treat the inventory as open until it's closed, and
 			// Donut ignores /ah while it thinks so (no reply at all). A player always closes the
 			// inventory (E) before typing a command, so send that close, then wait a moment.
@@ -1282,6 +1321,7 @@ public final class AutoAuctionController {
 		if (isListedMessage(lower)) {
 			serverConfirmed = true;
 			if (rule != null) failures.remove(rule);
+			splitRetries = 0;
 			return;
 		}
 		LocalPlayer player = Minecraft.getInstance().player;
@@ -1289,6 +1329,7 @@ public final class AutoAuctionController {
 		if (isSlotLimit(lower)) {
 			lastCommandAt = 0;
 			if (rule != null) failures.remove(rule);
+			splitRetries = 0;
 			if (quick) {
 				// Quick Sell only reports it; Auto Auction keeps running.
 				if (player != null) notifyPlayer(player, "Can't auction: there are no free auction slots.");
