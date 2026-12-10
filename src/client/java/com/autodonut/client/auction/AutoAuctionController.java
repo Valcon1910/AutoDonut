@@ -896,14 +896,14 @@ public final class AutoAuctionController {
 			probeSentAt = 0;
 			probeTries = 0;
 			confirms = 0;
-			nextProbeAt = now + Math.max(600, Math.min(2_000, ping * 2L + 250));
+			// One round trip before asking the server, so the move has been handled by then.
+			nextProbeAt = now + Math.max(150, Math.min(2_000, ping * 2L + Math.round(120 * cfg.speedFactor())));
 			phaseUntil = now + 50;
 			status = "Moving the item to your hotbar";
 			return;
 		}
-		if (handMode == 0 && moveFrom >= 0 && confirms < 2) {
-			// Make sure the move stuck: ask the server for its own copy of the inventory twice, a
-			// moment apart, since Donut can put an item back a little later when it lags.
+		if (handMode == 0 && moveFrom >= 0 && confirms < 1) {
+			// Make sure the move stuck: ask the server for its own copy of the inventory.
 			if (probeSentAt != 0 && syncedAt > probeSentAt) {
 				if (!movedIntoHotbar(player)) {
 					moveUndone(player, now);
@@ -911,29 +911,26 @@ public final class AutoAuctionController {
 				}
 				confirms++;
 				probeSentAt = 0;
-				nextProbeAt = now + humanizer.between(700, 1200);
-				phaseUntil = now + 50;
-				status = "Making sure the item stays in your hotbar";
-				return;
-			}
-			if (probeSentAt == 0 && now < nextProbeAt) {
-				phaseUntil = now + 50;
-				return;
-			}
-			if (probeSentAt == 0 || now - probeSentAt > Math.min(3_000, ping * 2L + 700)) {
-				if (probeTries++ >= 4) {
-					fail("The server never confirmed your inventory, so nothing was listed");
+			} else {
+				if (probeSentAt == 0 && now < nextProbeAt) {
+					phaseUntil = now + 50;
 					return;
 				}
-				if (!player.containerMenu.getCarried().isEmpty() || player.containerMenu != player.inventoryMenu) {
-					fail("Couldn't check the item with the server");
-					return;
+				if (probeSentAt == 0 || now - probeSentAt > Math.min(3_000, ping * 2L + 700)) {
+					if (probeTries++ >= 4) {
+						fail("The server never confirmed your inventory, so nothing was listed");
+						return;
+					}
+					if (!player.containerMenu.getCarried().isEmpty() || player.containerMenu != player.inventoryMenu) {
+						fail("Couldn't check the item with the server");
+						return;
+					}
+					probeSentAt = now;
+					InventoryActions.requestFullSync(player);
 				}
-				probeSentAt = now;
-				InventoryActions.requestFullSync(player);
+				phaseUntil = now + 50;
+				return;
 			}
-			phaseUntil = now + 50;
-			return;
 		}
 		if (handMode == 0 && moveFrom >= 0 && !movedIntoHotbar(player)) {
 			moveUndone(player, now);
@@ -945,7 +942,7 @@ public final class AutoAuctionController {
 			// inventory (E) before typing a command, so send that close, then wait a moment.
 			player.connection.send(new net.minecraft.network.protocol.game.ServerboundContainerClosePacket(player.inventoryMenu.containerId));
 			inventoryClosed = true;
-			phaseUntil = now + humanizer.between(300, 600);
+			phaseUntil = now + Math.round(humanizer.between(120, 300) * cfg.speedFactor());
 			status = "Closing the inventory";
 			return;
 		}
@@ -955,7 +952,7 @@ public final class AutoAuctionController {
 				fail("Couldn't prepare the item for listing");
 				return;
 			}
-			phaseUntil = now + Math.round(humanizer.between(250, 450) * cfg.speedFactor());
+			phaseUntil = now + Math.round(humanizer.between(180, 380) * cfg.speedFactor());
 			status = "Holding the item";
 			return;
 		}
@@ -1379,7 +1376,7 @@ public final class AutoAuctionController {
 		if (!back.isEmpty() && stillMatches(back) && swapRetries++ < 3) {
 			slot = moveFrom;
 			moveFrom = -1;
-			phaseUntil = now + humanizer.between(1000, 2000);
+			phaseUntil = now + Math.round(humanizer.between(600, 1200) * AutoDonutConfig.get().speedFactor());
 			status = "The server moved the item back, trying again";
 			return;
 		}
@@ -1393,7 +1390,7 @@ public final class AutoAuctionController {
 		ItemStack back = player.getInventory().getItem(slot);
 		handMode = 0;
 		if (!back.isEmpty() && stillMatches(back) && swapRetries++ < 3) {
-			phaseUntil = now + humanizer.between(1000, 2000);
+			phaseUntil = now + Math.round(humanizer.between(600, 1200) * AutoDonutConfig.get().speedFactor());
 			status = "The server moved the item back, trying again";
 			return;
 		}

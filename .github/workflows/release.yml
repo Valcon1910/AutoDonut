@@ -48,7 +48,12 @@ jobs:
       - name: Changelog
         if: steps.v.outputs.exists == 'false'
         run: |
-          # The commits since the previous release become this version's changelog.
+          # A written changelog (changelog/<version>.md) wins; otherwise the commits since the
+          # previous release become this version's changelog.
+          if [ -f "changelog/${{ steps.v.outputs.version }}.md" ]; then
+            cp "changelog/${{ steps.v.outputs.version }}.md" notes.md
+            exit 0
+          fi
           prev=$(git describe --tags --abbrev=0 2>/dev/null || true)
           range=${prev:+$prev..HEAD}
           git log $range --no-merges -i --invert-grep --grep='^bump version' --pretty='- %s' > notes.md
