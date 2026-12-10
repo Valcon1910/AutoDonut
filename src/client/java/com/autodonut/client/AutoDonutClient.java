@@ -134,6 +134,7 @@ public class AutoDonutClient implements ClientModInitializer {
 			ServerContext.onDisconnect();
 			BootOverlay.onDisconnect();
 			AutoAuctionController.get().onDisconnect();
+			com.autodonut.client.auction.AuctionSlots.get().onDisconnect();
 			AutoBuyController.get().onDisconnect();
 		});
 		HudElementRegistry.addLast(id("status"), StatusHud::extract);
@@ -143,6 +144,7 @@ public class AutoDonutClient implements ClientModInitializer {
 			ServerContext.onJoin(client.getSingleplayerServer() != null);
 			com.autodonut.client.auction.ItemIndex.clearTags();
 			AutoAuctionController.get().onJoin();
+			com.autodonut.client.auction.AuctionSlots.get().onJoin();
 			AutoBuyController.get().onJoin();
 			ServerProbe.reset();
 			BootOverlay.onJoin();
@@ -177,6 +179,7 @@ public class AutoDonutClient implements ClientModInitializer {
 		if (client.player == null && !(client.gui.screen() instanceof net.minecraft.client.gui.screens.ConnectScreen)) {
 			ServerContext.onNotInWorld();
 		}
+		com.autodonut.client.auction.AuctionSlots.get().tick(client);
 		AutoAuctionController.get().tick(client);
 		AutoBuyController.get().tick(client);
 		BootSequence.tick(client);

@@ -1,0 +1,276 @@
+package com.autodonut.client.auction;
+
+import java.util.Locale;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.item.ItemStack;
+
+import com.autodonut.AutoDonut;
+import com.autodonut.client.ServerContext;
+import com.autodonut.client.config.AutoDonutConfig;
+
+/**
+ * Keeps track of how many of your auction slots are in use, so Auto Auction knows when they're
+ * full without having to try a listing.
+ *
+ * <p>Right after joining, it opens /ah → "Your Items" off screen and counts the listing area: a
+ * gray glass pane is a free slot, a red one is locked (no Donut+ / ++), anything else is one of
+ * your listings. With more pages (Donut+ / ++) it follows the "Next page" arrow. After that the
+ * count is kept up to date from chat: a listing adds one, "<player> bought your ..." frees one, and
+ * "You have too many listed items" means full. When full, Auto Auction waits for a sale message.
+ */
+public final class AuctionSlots {
+	private static final AuctionSlots INSTANCE = new AuctionSlots();
+
+	public static AuctionSlots get() {
+		return INSTANCE;
+	}
+
+	private enum Phase { IDLE, OPEN_AH, OPEN_YOURS, READ, NEXT_PAGE }
+
+	/** Wait after joining before the check, so the world and the server's plugins are ready. */
+	private static final long JOIN_DELAY_MS = 3_000;
+	private static final long STEP_TIMEOUT_MS = 6_000;
+	private static final int MAX_PAGES = 6;
+
+	private Phase phase = Phase.IDLE;
+	private long phaseUntil;
+	private long checkAt;
+	private Screen phantom;
+	private int containerId = -1;
+	private int pages;
+	private int pageUsed;
+	private int pageFree;
+	private String pageSignature = "";
+	private final java.util.Set<String> seenPages = new java.util.HashSet<>();
+
+	/** Listings in use, and the plan's total; -1 until known. */
+	private int used = -1;
+	private int max = -1;
+	/** Set by "too many listed items" when the count wasn't known (or was off). */
+	private boolean fullReported;
+
+	private AuctionSlots() {
+	}
+
+	public boolean busy() {
+		return phase != Phase.IDLE;
+	}
+
+	public boolean known() {
+		return max >= 0 && used >= 0;
+	}
+
+	/** Whether every auction slot is in use, so listing would be refused. */
+	public boolean full() {
+		return fullReported || (known() && used >= max);
+	}
+
+	public int used() {
+		return used;
+	}
+
+	public int max() {
+		return max;
+	}
+
+	public void onJoin() {
+		reset();
+		used = -1;
+		max = -1;
+		fullReported = false;
+		checkAt = System.currentTimeMillis() + JOIN_DELAY_MS;
+	}
+
+	public void onDisconnect() {
+		reset();
+		checkAt = 0;
+	}
+
+	/** A listing went through. */
+	public void onListed() {
+		if (used >= 0) used++;
+	}
+
+	/** Chat from the server: a sale frees a slot, "too many listed items" means full. */
+	public void onGameMessage(String lower) {
+		if (lower.contains(" bought your ")) {
+			if (used > 0) used--;
+			if (fullReported && known() && used >= max) used = max - 1;
+			fullReported = false;
+		} else if (lower.contains("too many listed items")) {
+			fullReported = true;
+			if (max >= 0) used = max;
+		}
+	}
+
+	private void reset() {
+		Minecraft mc = Minecraft.getInstance();
+		if (phase != Phase.IDLE && mc.player != null && containerId >= 0 && mc.player.containerMenu.containerId == containerId) {
+			mc.player.closeContainer();
+		}
+		phase = Phase.IDLE;
+		phantom = null;
+		containerId = -1;
+	}
+
+	/** Keeps the menus of the check off screen, like Auto Buy's (see GuiMixin). */
+	public boolean onSetScreen(Screen screen) {
+		if (phase == Phase.IDLE || screen == null) return false;
+		LocalPlayer player = Minecraft.getInstance().player;
+		if (player != null && screen instanceof AbstractContainerScreen<?> c && c.getMenu() == player.containerMenu
+				&& player.containerMenu != player.inventoryMenu) {
+			phantom = screen;
+			return true;
+		}
+		// The player opened something of their own: stop and let it open.
+		reset();
+		return false;
+	}
+
+	public boolean isHidden(Screen screen) {
+		return screen != null && phase != Phase.IDLE && screen == phantom;
+	}
+
+	public void tick(Minecraft mc) {
+		LocalPlayer player = mc.player;
+		long now = System.currentTimeMillis();
+		if (player == null) return;
+		if (phase == Phase.IDLE) {
+			if (checkAt == 0 || now < checkAt) return;
+			AutoDonutConfig cfg = AutoDonutConfig.get();
+			if (!cfg.autoAuctionEnabled || !ServerContext.isOnDonut()) return;
+			if (mc.gui.screen() != null || player.containerMenu != player.inventoryMenu
+					|| AutoAuctionController.get().busy() || AutoBuyController.get().busy()) {
+				checkAt = now + 1_000;
+				return;
+			}
+			checkAt = 0;
+			pages = 0;
+			seenPages.clear();
+			used = -1;
+			max = -1;
+			player.connection.sendCommand("ah");
+			phase = Phase.OPEN_AH;
+			phaseUntil = now + STEP_TIMEOUT_MS;
+			return;
+		}
+		if (now > phaseUntil) {
+			AutoDonut.LOGGER.warn("[AutoDonut] Couldn't read your auction slots ({}), counting from chat instead", phase);
+			if (pages > 0) finish();
+			reset();
+			return;
+		}
+		AbstractContainerMenu menu = player.containerMenu;
+		boolean open = menu != player.inventoryMenu && phantom != null;
+		switch (phase) {
+			case OPEN_AH -> {
+				if (!open) return;
+				int yours = findSlot(menu, "your items");
+				if (yours < 0) return;
+				containerId = menu.containerId;
+				if (!InventoryActions.leftClick(mc, menu.containerId, yours)) {
+					reset();
+					return;
+				}
+				pageSignature = signature(menu);
+				phase = Phase.OPEN_YOURS;
+				phaseUntil = now + STEP_TIMEOUT_MS;
+			}
+			case OPEN_YOURS, NEXT_PAGE -> {
+				if (!open || !title().contains("your items")) return;
+				// Wait until the page's contents arrived (a new menu, or the same one refilled).
+				if (menu.containerId == containerId && signature(menu).equals(pageSignature)) return;
+				if (listingSlots(menu) <= 0 || menu.getSlot(0).getItem().isEmpty()) return;
+				containerId = menu.containerId;
+				phase = Phase.READ;
+				phaseUntil = now + 400;
+			}
+			case READ -> {
+				// A short pause so every slot of the page has arrived.
+				if (now < phaseUntil - 200) return;
+				if (!seenPages.add(signature(menu))) {
+					// Back on a page already counted (the arrow wraps around): done.
+					finish();
+					reset();
+					return;
+				}
+				readPage(menu);
+				pages++;
+				int next = findSlot(menu, "next");
+				boolean morePages = pageLocked == 0 && next >= 0 && pages < MAX_PAGES;
+				if (!morePages) {
+					finish();
+					reset();
+					return;
+				}
+				pageSignature = signature(menu);
+				if (!InventoryActions.leftClick(mc, menu.containerId, next)) {
+					finish();
+					reset();
+					return;
+				}
+				phase = Phase.NEXT_PAGE;
+				phaseUntil = now + 2_500;
+			}
+			default -> { }
+		}
+	}
+
+	private int pageLocked;
+
+	private void readPage(AbstractContainerMenu menu) {
+		pageUsed = 0;
+		pageFree = 0;
+		pageLocked = 0;
+		int n = listingSlots(menu);
+		for (int i = 0; i < n; i++) {
+			ItemStack s = menu.getSlot(i).getItem();
+			if (s.isEmpty()) continue;
+			String id = ItemIndex.idOf(s.getItem());
+			if (id.endsWith("gray_stained_glass_pane") && !id.contains("light_gray")) pageFree++;
+			else if (id.endsWith("red_stained_glass_pane")) pageLocked++;
+			else pageUsed++;
+		}
+		used = Math.max(0, used) + pageUsed;
+		max = Math.max(0, max) + pageUsed + pageFree;
+	}
+
+	private void finish() {
+		fullReported = false;
+		AutoDonut.LOGGER.info("[AutoDonut] Auction slots: {} of {} in use", used, max);
+	}
+
+	/** The listing area: every slot of the menu except the bottom (button) row. */
+	private static int listingSlots(AbstractContainerMenu menu) {
+		int container = menu.slots.size() - 36;
+		return container - 9;
+	}
+
+	private String title() {
+		return phantom == null ? "" : phantom.getTitle().getString().toLowerCase(Locale.ROOT);
+	}
+
+	private static int findSlot(AbstractContainerMenu menu, String nameContains) {
+		int container = menu.slots.size() - 36;
+		for (int i = 0; i < container; i++) {
+			ItemStack s = menu.getSlot(i).getItem();
+			if (!s.isEmpty() && s.getHoverName().getString().toLowerCase(Locale.ROOT).contains(nameContains)) return i;
+		}
+		return -1;
+	}
+
+	private static String signature(AbstractContainerMenu menu) {
+		StringBuilder b = new StringBuilder();
+		int container = Math.max(0, menu.slots.size() - 36);
+		for (int i = 0; i < container; i++) {
+			ItemStack s = menu.getSlot(i).getItem();
+			b.append(s.isEmpty() ? "-" : s.getItem().toString() + s.getCount()).append(',');
+		}
+		return b.toString();
+	}
+}

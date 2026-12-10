@@ -16,6 +16,6 @@ public abstract class ScreenMixin {
 	@Inject(method = "extractRenderStateWithTooltipAndSubtitles", at = @At("HEAD"), cancellable = true, require = 0)
 	private void autodonut$hideConfirmMenu(CallbackInfo ci) {
 		Screen self = (Screen) (Object) this;
-		if (AutoAuctionController.get().isHidden(self) || AutoBuyController.get().isHidden(self)) ci.cancel();
+		if (com.autodonut.client.auction.AuctionSlots.get().isHidden(self) || AutoAuctionController.get().isHidden(self) || AutoBuyController.get().isHidden(self)) ci.cancel();
 	}
 }

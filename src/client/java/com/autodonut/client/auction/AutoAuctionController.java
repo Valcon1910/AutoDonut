@@ -69,8 +69,6 @@ public final class AutoAuctionController {
 			"added to the auction"
 	};
 	/** How long Auto Auction waits for a slot when they're all taken (sales free one sooner). */
-	private static final long SLOTS_FULL_RECHECK_MS = 10 * 60_000L;
-	private long slotsFullUntil;
 
 	private enum Phase { IDLE, SPLITTING, REACTING, PRE_SEND, AWAIT_CONFIRM, CONFIRMING, HOLDING, LAG_CHECK, RESTORE }
 
@@ -422,7 +420,6 @@ public final class AutoAuctionController {
 		nextAllowedAt = now;
 		if (phase == Phase.REACTING || phase == Phase.SPLITTING || phase == Phase.PRE_SEND) phaseUntil = now;
 		pausedUntil = 0;
-		slotsFullUntil = 0;
 		combatUntil = 0;
 		warmupUntil = 0;
 		laggingUntil = 0;
@@ -460,7 +457,6 @@ public final class AutoAuctionController {
 		reset();
 		combatUntil = 0;
 		pausedUntil = 0;
-		slotsFullUntil = 0;
 		nextAllowedAt = 0;
 		failures.clear();
 		rulePausedUntil.clear();
@@ -539,12 +535,17 @@ public final class AutoAuctionController {
 			queue("combat ends (" + seconds(combatUntil - now) + ")", now, sinceLastTick);
 			return;
 		}
-		if (now < pausedUntil) {
+		if (now < pausedUntil && quickRule == null) {
 			status = "Paused for " + seconds(pausedUntil - now);
 			return;
 		}
-		if (quickRule == null && phase == Phase.IDLE && now < slotsFullUntil) {
-			status = "No auction slots";
+		if (quickRule == null && phase == Phase.IDLE && AuctionSlots.get().busy()) {
+			status = "Checking your auction slots";
+			return;
+		}
+		if (quickRule == null && phase == Phase.IDLE && AuctionSlots.get().full()) {
+			AuctionSlots s = AuctionSlots.get();
+			status = s.known() ? "All " + s.max() + " auction slots used, waiting for a sale" : "Auction slots full, waiting for a sale";
 			return;
 		}
 		if (phase == Phase.AWAIT_CONFIRM) {
@@ -1276,6 +1277,7 @@ public final class AutoAuctionController {
 			// Counted only once the item actually left: a refused or lost listing isn't a listing.
 			recentListings.addLast(now);
 			listedThisSession++;
+			AuctionSlots.get().onListed();
 		}
 
 		if (!unchanged && hasMoreToList(inv, cfg, now)) {
@@ -1308,8 +1310,10 @@ public final class AutoAuctionController {
 			}
 			return;
 		}
-		if (slotsFullUntil != 0 && (lower.contains("sold") || lower.contains("expired") || lower.contains("bought"))) {
-			slotsFullUntil = 0;
+		AuctionSlots.get().onGameMessage(lower);
+		if (lower.contains(" bought your ")) {
+			// A slot just freed up: look for something to list right away.
+			nextAllowedAt = Math.min(nextAllowedAt, now + Math.round(humanizer.reaction(AutoDonutConfig.get().maxReactionSeconds) * AutoDonutConfig.get().speedFactor()));
 		}
 		if (lastCommandAt == 0 || now - lastCommandAt > 6000) return;
 		// Remember what the server answered, to explain a listing that didn't go through.
@@ -1337,8 +1341,7 @@ public final class AutoAuctionController {
 				// Quick Sell only reports it; Auto Auction keeps running.
 				if (player != null) notifyPlayer(player, "Can't auction: there are no free auction slots.");
 			} else {
-				slotsFullUntil = now + SLOTS_FULL_RECHECK_MS;
-				if (player != null) notifyPlayer(player, "All auction slots are in use, Auto Auction pauses until one frees up.");
+				if (player != null) notifyPlayer(player, "All auction slots are in use, Auto Auction waits until one of your items sells.");
 			}
 			reset();
 			return;
@@ -1367,7 +1370,7 @@ public final class AutoAuctionController {
 	}
 
 	private static boolean isSlotLimit(String lower) {
-		boolean aboutListings = lower.contains("listing") || lower.contains("auction") || lower.contains("slot");
+		boolean aboutListings = lower.contains("listing") || lower.contains("listed") || lower.contains("auction") || lower.contains("slot");
 		if (!aboutListings) return false;
 		for (String w : SLOT_LIMIT_WORDS) {
 			if (lower.contains(w)) return true;
@@ -1471,7 +1474,6 @@ public final class AutoAuctionController {
 	private void fail(String reason) {
 		LocalPlayer player = Minecraft.getInstance().player;
 		if (player != null) notifyPlayer(player, reason);
-		pausedUntil = System.currentTimeMillis() + 30_000;
 		reset();
 	}
 
