@@ -685,7 +685,10 @@ public final class AutoAuctionController {
 
 	/** An empty main-inventory slot (the hotbar is left alone), or -1. */
 	private static int emptySlot(Inventory inv, AutoDonutConfig cfg) {
-		int hotbar = freeHotbarSlot(inv);
+		// Split straight into an empty hotbar slot (the held one first), so the split stack is
+		// ready to list without another move. Only with a full hotbar does it go to the inventory,
+		// and then the usual move brings it to the hotbar before /ah.
+		int hotbar = inv.getItem(inv.getSelectedSlot()).isEmpty() ? inv.getSelectedSlot() : freeHotbarSlot(inv);
 		if (hotbar >= 0 || cfg.inventoryItems == 1) return hotbar;
 		for (int i = 9; i < 36; i++) {
 			if (inv.getItem(i).isEmpty()) return i;
