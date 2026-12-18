@@ -120,7 +120,12 @@ public final class AuctionSlots {
 	}
 
 	private void reset() {
-		if (phase != Phase.IDLE) closeAuctionMenu();
+		if (phase != Phase.IDLE) {
+			closeAuctionMenu();
+			// Donut can reopen the main /ah menu when Your Items closes: keep closing auction
+			// menus for a few seconds after the check.
+			lateMenuUntil = Math.max(lateMenuUntil, System.currentTimeMillis() + 4_000);
+		}
 		phase = Phase.IDLE;
 		phantom = null;
 		containerId = -1;
@@ -156,15 +161,12 @@ public final class AuctionSlots {
 		if (screen == null) return false;
 		LocalPlayer player = Minecraft.getInstance().player;
 		if (phase == Phase.IDLE) {
-			// The menu of a check that already gave up: close it instead of showing it.
-			if (System.currentTimeMillis() < lateMenuUntil && player != null && screen instanceof AbstractContainerScreen<?> c
-					&& c.getMenu() == player.containerMenu && player.containerMenu != player.inventoryMenu) {
-				lateMenuUntil = 0;
-				player.closeContainer();
-				return true;
-			}
-			if (System.currentTimeMillis() < lateMenuUntil && isAuctionMenu(screen)) {
-				lateMenuUntil = 0;
+			// An auction menu right after the check (Donut reopening /ah, or a check that gave up):
+			// close it instead of showing it. If its menu isn't in place yet, it opens and the next
+			// tick presses Escape on it.
+			if (System.currentTimeMillis() < lateMenuUntil && player != null && isAuctionMenu(screen)
+					&& screen instanceof AbstractContainerScreen<?> c && c.getMenu() == player.containerMenu
+					&& player.containerMenu != player.inventoryMenu) {
 				player.closeContainer();
 				return true;
 			}
@@ -189,6 +191,10 @@ public final class AuctionSlots {
 		LocalPlayer player = mc.player;
 		long now = System.currentTimeMillis();
 		if (player == null) return;
+		if (phase == Phase.IDLE && now < lateMenuUntil && isAuctionMenu(mc.gui.screen())) {
+			// One got onto the screen anyway: press Escape on it.
+			mc.gui.screen().onClose();
+		}
 		if (phase == Phase.IDLE) {
 			if (checkAt == 0 || now < checkAt) return;
 			AutoDonutConfig cfg = AutoDonutConfig.get();
