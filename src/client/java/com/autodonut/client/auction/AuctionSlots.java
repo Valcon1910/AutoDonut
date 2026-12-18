@@ -98,7 +98,7 @@ public final class AuctionSlots {
 
 	/** Chat from the server: a sale frees a slot, "too many listed items" means full. */
 	public void onGameMessage(String lower) {
-		if (lower.contains(" bought your ")) {
+		if (lower.contains(" bought your ") || lower.contains("you collected your item")) {
 			if (used > 0) used--;
 			if (fullReported && known() && used >= max) used = max - 1;
 			fullReported = false;
@@ -110,7 +110,9 @@ public final class AuctionSlots {
 
 	private void reset() {
 		Minecraft mc = Minecraft.getInstance();
-		if (phase != Phase.IDLE && mc.player != null && containerId >= 0 && mc.player.containerMenu.containerId == containerId) {
+		// Close whatever auction menu the check left open (the Your Items page, or /ah if it stopped there).
+		if (phase != Phase.IDLE && mc.player != null && mc.player.containerMenu != mc.player.inventoryMenu
+				&& (phantom != null || mc.player.containerMenu.containerId == containerId) && mc.gui.screen() == null) {
 			mc.player.closeContainer();
 		}
 		phase = Phase.IDLE;
@@ -152,6 +154,7 @@ public final class AuctionSlots {
 			checkAt = 0;
 			pages = 0;
 			seenPages.clear();
+			unsold.clear();
 			used = -1;
 			max = -1;
 			player.connection.sendCommand("ah");
@@ -234,14 +237,36 @@ public final class AuctionSlots {
 			String id = ItemIndex.idOf(s.getItem());
 			if (id.endsWith("gray_stained_glass_pane") && !id.contains("light_gray")) pageFree++;
 			else if (id.endsWith("red_stained_glass_pane")) pageLocked++;
-			else pageUsed++;
+			else {
+				pageUsed++;
+				if (notSold(s)) unsold.add(s.getHoverName().getString() + (s.getCount() > 1 ? " x" + s.getCount() : ""));
+			}
 		}
 		used = Math.max(0, used) + pageUsed;
 		max = Math.max(0, max) + pageUsed + pageFree;
 	}
 
+	/** Whether a listing's tooltip says it didn't sell (expired, waiting to be collected). */
+	private static boolean notSold(ItemStack s) {
+		net.minecraft.world.item.component.ItemLore lore = s.get(net.minecraft.core.component.DataComponents.LORE);
+		if (lore == null) return false;
+		for (net.minecraft.network.chat.Component line : lore.lines()) {
+			String l = line.getString().toLowerCase(Locale.ROOT);
+			if (l.contains("not sold") || l.contains("unsold") || l.contains("expired") || l.contains("wasn't sold")
+					|| l.contains("didn't sell") || l.contains("did not sell")) return true;
+		}
+		return false;
+	}
+
+	private final java.util.List<String> unsold = new java.util.ArrayList<>();
+
 	private void finish() {
 		fullReported = false;
+		LocalPlayer player = Minecraft.getInstance().player;
+		if (player != null && !unsold.isEmpty()) {
+			AutoAuctionController.notifyPlayer(player, (unsold.size() == 1 ? "This item didn't sell" : unsold.size() + " items didn't sell")
+					+ " and still uses an auction slot: " + String.join(", ", unsold) + ". Collect it in /ah → Your Items.");
+		}
 		AutoDonut.LOGGER.info("[AutoDonut] Auction slots: {} of {} in use", used, max);
 	}
 

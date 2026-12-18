@@ -545,7 +545,7 @@ public final class AutoAuctionController {
 		}
 		if (quickRule == null && phase == Phase.IDLE && AuctionSlots.get().full()) {
 			AuctionSlots s = AuctionSlots.get();
-			status = s.known() ? "All " + s.max() + " auction slots used, waiting for a sale" : "Auction slots full, waiting for a sale";
+			status = s.known() ? s.max() + " auction slots used, waiting for a sale" : "Auction slots full, waiting for a sale";
 			return;
 		}
 		if (phase == Phase.AWAIT_CONFIRM) {
@@ -1311,7 +1311,7 @@ public final class AutoAuctionController {
 			return;
 		}
 		AuctionSlots.get().onGameMessage(lower);
-		if (lower.contains(" bought your ")) {
+		if (lower.contains(" bought your ") || lower.contains("you collected your item")) {
 			// A slot just freed up: look for something to list right away.
 			nextAllowedAt = Math.min(nextAllowedAt, now + Math.round(humanizer.reaction(AutoDonutConfig.get().maxReactionSeconds) * AutoDonutConfig.get().speedFactor()));
 		}
@@ -1477,7 +1477,7 @@ public final class AutoAuctionController {
 		reset();
 	}
 
-	private static void notifyPlayer(LocalPlayer player, String message) {
+	static void notifyPlayer(LocalPlayer player, String message) {
 		if (Compat.streamerMode()) return;
 		player.sendSystemMessage(prefix().append(Component.literal(message).withStyle(ChatFormatting.YELLOW)));
 	}
