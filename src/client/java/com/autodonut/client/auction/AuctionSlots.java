@@ -120,16 +120,35 @@ public final class AuctionSlots {
 	}
 
 	private void reset() {
-		Minecraft mc = Minecraft.getInstance();
-		// Close whatever auction menu the check left open (the Your Items page, or /ah if it stopped there).
-		if (phase != Phase.IDLE && mc.player != null && mc.player.containerMenu != mc.player.inventoryMenu
-				&& (phantom != null || mc.player.containerMenu.containerId == containerId)
-				&& (mc.gui.screen() == null || mc.gui.screen() == phantom)) {
-			mc.player.closeContainer();
-		}
+		if (phase != Phase.IDLE) closeAuctionMenu();
 		phase = Phase.IDLE;
 		phantom = null;
 		containerId = -1;
+	}
+
+	/** Whether a screen is one of Donut's auction menus (/ah, Your Items...). */
+	private static boolean isAuctionMenu(Screen screen) {
+		if (!(screen instanceof AbstractContainerScreen<?>)) return false;
+		String t = screen.getTitle().getString().toLowerCase(Locale.ROOT);
+		return t.contains("auction") || t.contains("your items");
+	}
+
+	/**
+	 * Closes the check's menu exactly like pressing Escape: the screen's own close, which also
+	 * tells the server. Works whether the menu was kept off screen or ended up showing.
+	 */
+	private void closeAuctionMenu() {
+		Minecraft mc = Minecraft.getInstance();
+		LocalPlayer player = mc.player;
+		if (player == null) return;
+		Screen shown = mc.gui.screen();
+		if (shown != null && (shown == phantom || isAuctionMenu(shown))) {
+			shown.onClose();
+		} else if (player.containerMenu != player.inventoryMenu
+				&& (phantom != null || player.containerMenu.containerId == containerId)) {
+			if (phantom != null) phantom.onClose();
+			if (player.containerMenu != player.inventoryMenu) player.closeContainer();
+		}
 	}
 
 	/** Keeps the menus of the check off screen, like Auto Buy's (see GuiMixin). */
@@ -140,6 +159,11 @@ public final class AuctionSlots {
 			// The menu of a check that already gave up: close it instead of showing it.
 			if (System.currentTimeMillis() < lateMenuUntil && player != null && screen instanceof AbstractContainerScreen<?> c
 					&& c.getMenu() == player.containerMenu && player.containerMenu != player.inventoryMenu) {
+				lateMenuUntil = 0;
+				player.closeContainer();
+				return true;
+			}
+			if (System.currentTimeMillis() < lateMenuUntil && isAuctionMenu(screen)) {
 				lateMenuUntil = 0;
 				player.closeContainer();
 				return true;
@@ -157,7 +181,8 @@ public final class AuctionSlots {
 	}
 
 	public boolean isHidden(Screen screen) {
-		return screen != null && phase != Phase.IDLE && screen == phantom;
+		// Also an auction menu that slipped through to the screen: it's never drawn while checking.
+		return screen != null && phase != Phase.IDLE && (screen == phantom || isAuctionMenu(screen));
 	}
 
 	public void tick(Minecraft mc) {
@@ -196,6 +221,7 @@ public final class AuctionSlots {
 			return;
 		}
 		AbstractContainerMenu menu = player.containerMenu;
+		if (phantom == null && isAuctionMenu(mc.gui.screen())) phantom = mc.gui.screen();
 		boolean open = menu != player.inventoryMenu && phantom != null;
 		switch (phase) {
 			case OPEN_AH -> {
