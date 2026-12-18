@@ -539,7 +539,7 @@ public final class AutoAuctionController {
 			status = "Paused for " + seconds(pausedUntil - now);
 			return;
 		}
-		if (quickRule == null && phase == Phase.IDLE && AuctionSlots.get().busy()) {
+		if (quickRule == null && phase == Phase.IDLE && AuctionSlots.get().pending()) {
 			status = "Checking your auction slots";
 			return;
 		}

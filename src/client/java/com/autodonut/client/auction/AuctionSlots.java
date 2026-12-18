@@ -53,12 +53,23 @@ public final class AuctionSlots {
 	private int max = -1;
 	/** Set by "too many listed items" when the count wasn't known (or was off). */
 	private boolean fullReported;
+	/** Counts of the check in progress; they replace used/max only once the check completes. */
+	private int countUsed;
+	private int countMax;
+	private int tries;
+	/** After a check gave up, an /ah menu that still arrives is closed instead of shown, until then. */
+	private long lateMenuUntil;
 
 	private AuctionSlots() {
 	}
 
 	public boolean busy() {
 		return phase != Phase.IDLE;
+	}
+
+	/** True from joining until the slot check has finished (or given up): Auto Auction waits. */
+	public boolean pending() {
+		return busy() || (checkAt != 0 && ServerContext.isOnDonut() && AutoDonutConfig.get().autoAuctionEnabled);
 	}
 
 	public boolean known() {
@@ -80,9 +91,9 @@ public final class AuctionSlots {
 
 	public void onJoin() {
 		reset();
-		used = -1;
-		max = -1;
-		fullReported = false;
+		// The last known count stays until the new check replaces it, so a check that fails can't
+		// make full slots look free.
+		tries = 0;
 		checkAt = System.currentTimeMillis() + JOIN_DELAY_MS;
 	}
 
@@ -112,7 +123,8 @@ public final class AuctionSlots {
 		Minecraft mc = Minecraft.getInstance();
 		// Close whatever auction menu the check left open (the Your Items page, or /ah if it stopped there).
 		if (phase != Phase.IDLE && mc.player != null && mc.player.containerMenu != mc.player.inventoryMenu
-				&& (phantom != null || mc.player.containerMenu.containerId == containerId) && mc.gui.screen() == null) {
+				&& (phantom != null || mc.player.containerMenu.containerId == containerId)
+				&& (mc.gui.screen() == null || mc.gui.screen() == phantom)) {
 			mc.player.closeContainer();
 		}
 		phase = Phase.IDLE;
@@ -122,15 +134,25 @@ public final class AuctionSlots {
 
 	/** Keeps the menus of the check off screen, like Auto Buy's (see GuiMixin). */
 	public boolean onSetScreen(Screen screen) {
-		if (phase == Phase.IDLE || screen == null) return false;
+		if (screen == null) return false;
 		LocalPlayer player = Minecraft.getInstance().player;
+		if (phase == Phase.IDLE) {
+			// The menu of a check that already gave up: close it instead of showing it.
+			if (System.currentTimeMillis() < lateMenuUntil && player != null && screen instanceof AbstractContainerScreen<?> c
+					&& c.getMenu() == player.containerMenu && player.containerMenu != player.inventoryMenu) {
+				lateMenuUntil = 0;
+				player.closeContainer();
+				return true;
+			}
+			return false;
+		}
 		if (player != null && screen instanceof AbstractContainerScreen<?> c && c.getMenu() == player.containerMenu
 				&& player.containerMenu != player.inventoryMenu) {
 			phantom = screen;
 			return true;
 		}
-		// The player opened something of their own: stop and let it open.
-		reset();
+		// Anything else (a server prompt, a loading screen...) opens normally; the check carries on.
+		// Only a chest menu of the player's own, while the check has none, would end it.
 		return false;
 	}
 
@@ -155,8 +177,8 @@ public final class AuctionSlots {
 			pages = 0;
 			seenPages.clear();
 			unsold.clear();
-			used = -1;
-			max = -1;
+			countUsed = 0;
+			countMax = 0;
 			player.connection.sendCommand("ah");
 			phase = Phase.OPEN_AH;
 			phaseUntil = now + STEP_TIMEOUT_MS;
@@ -164,7 +186,12 @@ public final class AuctionSlots {
 		}
 		if (now > phaseUntil) {
 			AutoDonut.LOGGER.warn("[AutoDonut] Couldn't read your auction slots ({}), counting from chat instead", phase);
-			if (pages > 0) finish();
+			if (pages > 0) {
+				finish();
+			} else if (++tries < 3) {
+				checkAt = now + 4_000;
+			}
+			lateMenuUntil = now + 8_000;
 			reset();
 			return;
 		}
@@ -242,8 +269,8 @@ public final class AuctionSlots {
 				if (notSold(s)) unsold.add(s.getHoverName().getString() + (s.getCount() > 1 ? " x" + s.getCount() : ""));
 			}
 		}
-		used = Math.max(0, used) + pageUsed;
-		max = Math.max(0, max) + pageUsed + pageFree;
+		countUsed += pageUsed;
+		countMax += pageUsed + pageFree;
 	}
 
 	/** Whether a listing's tooltip says it didn't sell (expired, waiting to be collected). */
@@ -261,6 +288,8 @@ public final class AuctionSlots {
 	private final java.util.List<String> unsold = new java.util.ArrayList<>();
 
 	private void finish() {
+		used = countUsed;
+		max = countMax;
 		fullReported = false;
 		LocalPlayer player = Minecraft.getInstance().player;
 		if (player != null && !unsold.isEmpty()) {
