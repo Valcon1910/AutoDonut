@@ -311,7 +311,12 @@ public final class AuctionSlots {
 			else if (id.endsWith("red_stained_glass_pane")) pageLocked++;
 			else {
 				pageUsed++;
-				if (notSold(s)) unsold.add(s.getHoverName().getString() + (s.getCount() > 1 ? " x" + s.getCount() : ""));
+				if (notSold(s)) {
+					// Donut renames an unsold listing to "Your item was not sold": use the item's own name.
+					String name = s.getHoverName().getString();
+					if (name.toLowerCase(Locale.ROOT).contains("not sold")) name = s.getItem().getName(s).getString();
+					unsold.add(name + (s.getCount() > 1 ? " x" + s.getCount() : ""));
+				}
 			}
 		}
 		countUsed += pageUsed;
@@ -342,9 +347,10 @@ public final class AuctionSlots {
 		fullReported = false;
 		LocalPlayer player = Minecraft.getInstance().player;
 		if (player != null && !unsold.isEmpty()) {
-			AutoAuctionController.notifyPlayer(player, (unsold.size() == 1 ? "Your item was not sold: " : unsold.size() + " of your items were not sold: ")
-					+ String.join(", ", unsold) + ". " + (unsold.size() == 1 ? "It still uses" : "They still use")
-					+ " an auction slot, collect " + (unsold.size() == 1 ? "it" : "them") + " in /ah → Your Items.");
+			boolean one = unsold.size() == 1;
+			AutoAuctionController.notifyPlayer(player, (one ? "Your item was not sold:" : "Your items were not sold:")
+					+ "\n- " + String.join("\n- ", unsold)
+					+ "\nCollect " + (one ? "it" : "them") + " in /ah → Your Items to free " + (one ? "its auction slot." : "their auction slots."));
 		}
 		AutoDonut.LOGGER.info("[AutoDonut] Auction slots: {} of {} in use", used, max);
 	}

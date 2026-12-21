@@ -603,7 +603,8 @@ public final class AutoAuctionController {
 		}
 		if (moving(Minecraft.getInstance(), player)) lastMovedAt = now;
 		if (cfg.auctionWaitStill && now - lastMovedAt < 600) {
-			status = "Ready, waiting until you stand still";
+			// Only worth saying when there's something to list.
+			status = hasMoreToList(inv, cfg, now) ? "Waiting until you stand still" : "Watching inventory";
 			return;
 		}
 		if (AutoBuyController.get().busy()) {

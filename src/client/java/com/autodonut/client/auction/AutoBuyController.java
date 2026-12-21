@@ -352,7 +352,7 @@ public final class AutoBuyController {
 			BuyRule current = rule;
 			abort(mc);
 			if (current != null) nextCheckAt.put(current, now);
-			status = "Ready, waiting until you stand still";
+			status = "Waiting until you stand still";
 			return;
 		}
 
@@ -454,7 +454,7 @@ public final class AutoBuyController {
 		if (now - lastMovedAt < STILL_MS) {
 			// Due, but the player is moving: hold at zero and go once they stand still.
 			ruleCursor = cursorBefore;
-			status = "Ready, waiting until you stand still";
+			status = "Waiting until you stand still";
 			return;
 		}
 		if (AutoAuctionController.get().busy() || AuctionSlots.get().busy()) {
