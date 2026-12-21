@@ -40,6 +40,8 @@ public class AutoDonutConfig {
 	public boolean onlyOnDonut = true;
 	public int minDelaySeconds = 2;
 	public int maxDelaySeconds = 6;
+	/** Pause between items of one batch, in tenths of a second; 0 = instant. */
+	public int itemGapTenths = 12;
 	public int maxReactionSeconds = 2;
 	public int maxListingsPerHour = 20;
 	public boolean randomBreaks = true;
@@ -126,6 +128,7 @@ public class AutoDonutConfig {
 		AutoDonutConfig d = new AutoDonutConfig();
 		minDelaySeconds = d.minDelaySeconds;
 		maxDelaySeconds = d.maxDelaySeconds;
+		itemGapTenths = d.itemGapTenths;
 		maxReactionSeconds = d.maxReactionSeconds;
 		maxListingsPerHour = d.maxListingsPerHour;
 		randomBreaks = d.randomBreaks;
@@ -256,6 +259,7 @@ public class AutoDonutConfig {
 		if (quickSellCommand == null || quickSellCommand.isBlank()) quickSellCommand = "ah sell";
 		minDelaySeconds = Math.clamp(minDelaySeconds, 1, 120);
 		maxDelaySeconds = Math.clamp(maxDelaySeconds, minDelaySeconds, 300);
+		itemGapTenths = Math.clamp(itemGapTenths, 0, 50);
 		maxReactionSeconds = Math.clamp(maxReactionSeconds, 1, 15);
 		maxListingsPerHour = Math.clamp(maxListingsPerHour, 1, 60);
 		detectionSpeed = Math.clamp(detectionSpeed, 0, 2);

@@ -1303,7 +1303,9 @@ public final class AutoAuctionController {
 
 		if (!unchanged && hasMoreToList(inv, cfg, now)) {
 			// More of the same job waiting: keep going at a quick, still irregular pace (no breaks mid-batch).
-			nextAllowedAt = now + Math.round(humanizer.between(600, 1800) * cfg.speedFactor());
+			// "Gap between items" (Safety): instant, or a pause that varies around the chosen time.
+			int gap = cfg.itemGapTenths * 100;
+			nextAllowedAt = gap == 0 ? now : now + humanizer.between(gap / 2, gap * 3 / 2);
 		} else {
 			nextAllowedAt = now + Math.round(humanizer.nextListingDelay(cfg.minDelaySeconds, cfg.maxDelaySeconds, cfg.randomBreaks)
 					* cfg.listingDelayFactor());

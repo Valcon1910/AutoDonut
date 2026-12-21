@@ -438,6 +438,9 @@ public class AutoDonutScreen extends Screen {
 									cfg.maxDelaySeconds = v;
 									if (cfg.minDelaySeconds > v) cfg.minDelaySeconds = Math.max(1, v);
 								}, v -> v + "s"), 110).warning(this::maxDelayWarning),
+						new SettingRow("Gap between items", "Pause between items listed in one go",
+								new Slider(0, 50, () -> cfg.itemGapTenths, v -> cfg.itemGapTenths = v,
+										v -> v == 0 ? "Instant" : (v / 10) + "." + (v % 10) + "s"), 110),
 						new SettingRow("Detection speed", "How quickly new items are noticed and listed",
 								new Segmented(new String[]{"Relaxed", "Normal", "Fast"}, () -> cfg.detectionSpeed, i -> {
 									cfg.detectionSpeed = i;
@@ -1472,7 +1475,8 @@ public class AutoDonutScreen extends Screen {
 		};
 		String subtitle = switch (page) {
 			case HOME -> "Your Donut SMP companion.";
-			case AUCTION -> "Pick items to sell. Matching stacks are listed on /ah automatically.";
+			case AUCTION -> cfg.donutNoConfirm ? "Pick items to sell. Matching stacks are listed on /ah automatically."
+					: "Recommended: turn on Auction Quick Sell in Donut SMP's settings for faster listings.";
 			case AUTOBUY -> "Pick items to buy. Listings within your budget are bought from /ah.";
 			case SAFETY -> "Pacing that keeps every action irregular and human.";
 			case HUD -> "What AutoDonut shows on screen while you play.";
@@ -1485,7 +1489,8 @@ public class AutoDonutScreen extends Screen {
 		int hy = py + TOP + 8;
 		ui.fill(x, hy, x + 2, hy + 21, t.accent());
 		ui.text(title, x + 8, hy + 1, t.text());
-		ui.text(ui.trim(subtitle, w - 8), x + 8, hy + 12, t.textMuted());
+		boolean tip = page == Page.AUCTION && !cfg.donutNoConfirm;
+		ui.text(ui.trim(subtitle, w - 8), x + 8, hy + 12, tip ? t.accent() : t.textMuted());
 		ui.fill(x, hy + 27, x + w, hy + 28, t.border());
 
 		int top = bodyTop();

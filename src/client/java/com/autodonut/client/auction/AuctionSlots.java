@@ -320,10 +320,14 @@ public final class AuctionSlots {
 
 	/** Whether a listing's tooltip says it didn't sell (expired, waiting to be collected). */
 	private static boolean notSold(ItemStack s) {
+		// Every line of the item's tooltip text: its name plus its lore.
+		java.util.List<String> lines = new java.util.ArrayList<>();
+		lines.add(s.getHoverName().getString());
 		net.minecraft.world.item.component.ItemLore lore = s.get(net.minecraft.core.component.DataComponents.LORE);
-		if (lore == null) return false;
-		for (net.minecraft.network.chat.Component line : lore.lines()) {
-			String l = line.getString().toLowerCase(Locale.ROOT);
+		if (lore != null) for (net.minecraft.network.chat.Component line : lore.lines()) lines.add(line.getString());
+		AutoDonut.LOGGER.info("[AutoDonut] Your Items listing: {}", String.join(" | ", lines));
+		for (String line : lines) {
+			String l = line.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
 			if (l.contains("not sold") || l.contains("unsold") || l.contains("expired") || l.contains("wasn't sold")
 					|| l.contains("didn't sell") || l.contains("did not sell")) return true;
 		}
