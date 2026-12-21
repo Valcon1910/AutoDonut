@@ -36,6 +36,10 @@ public final class AutoAuctionClientTest implements FabricClientGameTest {
 			world.getConnection().waitForChunksRender();
 			var server = world.getServer();
 			server.runCommand("gamemode survival @a");
+			if (System.getenv("AUTODONUT_SHOTS") != null) {
+				storeShots(ctx, server);
+				return;
+			}
 			server.runCommand("clear @a");
 			server.runCommand("item replace entity @a hotbar.0 with stone_sword");
 			server.runCommand("item replace entity @a hotbar.2 with cobblestone 5");
@@ -227,5 +231,117 @@ public final class AutoAuctionClientTest implements FabricClientGameTest {
 
 	private static void check(boolean ok, String message) {
 		if (!ok) throw new AssertionError(message);
+	}
+
+	/** Screenshots of each panel page for the CurseForge page (only with AUTODONUT_SHOTS set). */
+	private void storeShots(ClientGameTestContext ctx, net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext server) {
+		ctx.getInput().resizeWindow(1920, 1080);
+		ctx.waitTicks(5);
+		ctx.runOnClient(mc -> {
+			try {
+				var f = com.autodonut.client.ServerContext.class.getDeclaredField("host");
+				f.setAccessible(true);
+				f.set(null, "donutsmp.net");
+			} catch (ReflectiveOperationException e) {
+				throw new RuntimeException(e);
+			}
+			mc.options.guiScale().set(3);
+			mc.resizeGui();
+			AutoDonutConfig cfg = AutoDonutConfig.get();
+			cfg.rules.clear();
+			String[][] sells = { { "minecraft:diamond", "1.5k" }, { "minecraft:netherite_ingot", "45k" }, { "minecraft:elytra", "2m" },
+					{ "minecraft:totem_of_undying", "18k" }, { "minecraft:shulker_box", "35k" }, { "minecraft:golden_apple", "900" } };
+			for (String[] it : sells) {
+				AuctionRule r = new AuctionRule();
+				r.items.add(it[0]);
+				r.priceText = it[1];
+				r.mode = QuantityMode.EXACTLY;
+				r.amount = 1;
+				r.enabled = true;
+				cfg.rules.add(r);
+			}
+			cfg.buyRules.clear();
+			Object[][] buys = { { "minecraft:diamond", 900L }, { "minecraft:enchanted_golden_apple", 25000L }, { "minecraft:beacon", 120000L }, { "minecraft:spawner", 900000L } };
+			for (Object[] it : buys) {
+				BuyRule b = new BuyRule();
+				b.items.add((String) it[0]);
+				b.budgetMode = BuyRule.BudgetMode.MAX;
+				b.budgetMax = (Long) it[1];
+				b.enabled = true;
+				cfg.buyRules.add(b);
+			}
+			cfg.donutNoConfirm = true;
+			cfg.onlyOnDonut = true;
+			cfg.serverCheck = false;
+			cfg.autoAuctionEnabled = true;
+			cfg.autoBuyEnabled = true;
+		});
+		String[] pages = { "HOME", "AUCTION", "AUTOBUY", "SAFETY", "HUD", "UI_STYLE" };
+		for (String name : pages) {
+			ctx.setScreen(() -> new com.autodonut.client.ui.AutoDonutScreen());
+			ctx.waitTicks(10);
+			ctx.runOnClient(mc -> {
+				try {
+					Object screen = mc.gui.screen();
+					Class<?> c = screen.getClass();
+					Class<?> pageType = Class.forName(c.getName() + "$Page");
+					Object page = null;
+					for (Object o : pageType.getEnumConstants()) if (((Enum<?>) o).name().equals(name)) page = o;
+					var m = c.getDeclaredMethod("setPage", pageType);
+					m.setAccessible(true);
+					m.invoke(screen, page);
+				} catch (ReflectiveOperationException e) {
+					throw new RuntimeException(e);
+				}
+			});
+			ctx.waitTicks(40);
+			ctx.takeScreenshot(net.fabricmc.fabric.api.client.gametest.v1.screenshot.TestScreenshotOptions.of("store-" + name.toLowerCase()));
+		}
+		ctx.setScreen(() -> null);
+		// In game: the look-at HUD on a block and the status badge while Auto Auction works.
+		server.runCommand("gamerule show_advancement_messages false");
+		server.runCommand("gamerule announceAdvancements false");
+		server.runCommand("advancement grant @a everything");
+		server.runCommand("setblock ~ ~1 ~3 diamond_ore");
+		server.runCommand("item replace entity @a hotbar.0 with diamond_pickaxe");
+		server.runCommand("item replace entity @a hotbar.3 with diamond 1");
+		server.runCommand("item replace entity @a inventory.4 with diamond 1");
+		ctx.runOnClient(mc -> {
+			try {
+				var f = com.autodonut.client.ServerContext.class.getDeclaredField("host");
+				f.setAccessible(true);
+				f.set(null, null);
+			} catch (ReflectiveOperationException e) {
+				throw new RuntimeException(e);
+			}
+			AutoDonutConfig.get().onlyOnDonut = false;
+			AutoDonutConfig.get().minDelaySeconds = 1;
+			AutoDonutConfig.get().maxDelaySeconds = 2;
+			mc.player.getInventory().setSelectedSlot(0);
+			mc.player.setXRot(10);
+			mc.player.setYRot(0);
+			AutoDonutConfig.get().autoBuyEnabled = false;
+			AutoDonutConfig.get().autoAuctionEnabled = true;
+		});
+		server.runCommand("item replace entity @a hotbar.5 with diamond 1");
+		for (int i = 0; i < 10; i++) {
+			ctx.waitTicks(10);
+			ctx.runOnClient(mc -> {
+				mc.gui.toastManager().clear();
+				for (var f : mc.gui.getClass().getDeclaredFields()) {
+					if (f.getType() == net.minecraft.client.gui.components.ChatComponent.class) {
+						try {
+							f.setAccessible(true);
+							((net.minecraft.client.gui.components.ChatComponent) f.get(mc.gui)).clearMessages(false);
+						} catch (ReflectiveOperationException e) {
+							throw new RuntimeException(e);
+						}
+					}
+				}
+			});
+			ctx.waitTicks(2);
+			ctx.takeScreenshot("store-ingame-" + i);
+		}
+		ctx.runOnClient(mc -> AutoDonutConfig.get().autoAuctionEnabled = false);
 	}
 }

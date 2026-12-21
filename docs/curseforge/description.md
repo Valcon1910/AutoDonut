@@ -1,91 +1,100 @@
-<!-- IMAGE: Banner (full width) -->
+<p align="center"><img src="https://raw.githubusercontent.com/Valcon1910/AutoDonut/main/docs/curseforge/banner.png" alt="AutoDonut" width="100%"></p>
 
-<p align="center"><b>Sell, buy and mine on Donut SMP without stopping to babysit the auction house.</b><br>A client-side Fabric mod. Press <b>K</b> in game to open it.</p>
+<p align="center"><b>Your auction house on autopilot.</b><br>Sell, snipe and mine on Donut SMP without ever babysitting a menu.<br>Client-side Fabric mod · press <b>K</b> in game.</p>
 
 ---
 
 ## Why AutoDonut?
 
-Listing a full inventory by hand on Donut SMP means hundreds of `/ah sell` commands, the same price typed again and again, and constant hotbar shuffling. Hunting cheap listings means refreshing menus all day. AutoDonut handles both in the background, at a pace that looks human, so you can keep farming, building or chatting.
+Selling a full inventory by hand means hundreds of `/ah sell` commands, the same prices typed again and again, and endless hotbar shuffling. Catching cheap listings means refreshing menus all day.
 
-- **Hands-off selling:** pick your items and prices once, then let it list everything.
-- **Deal sniping:** buys listings that match your price rules as soon as they appear.
-- **Built for real servers:** it waits out lag, checks what the server actually did and stops by itself when something goes wrong.
-- **Looks the part:** an animated panel, themes and a look-at HUD that fit the game.
+**AutoDonut does both for you, in the background, at a human pace,** so you can keep farming, building or fighting.
+
+| 🏷️ Hands-off selling | 🛒 Deal sniping | 🛡️ Built for real servers | 🎨 Looks the part |
+|---|---|---|---|
+| Set items and prices once. It lists everything. | Buys listings under your budget the moment they appear. | Waits out lag, checks what the server did, backs off when refused. | Animated panel, themes and a look-at HUD. |
 
 ---
+
+<p align="center"><img src="https://raw.githubusercontent.com/Valcon1910/AutoDonut/main/docs/curseforge/new.png" alt="What's new in 1.1.3" width="100%"></p>
+
+---
+
+<p align="center"><img src="https://raw.githubusercontent.com/Valcon1910/AutoDonut/main/docs/curseforge/auction.png" alt="Auto Auction" width="100%"></p>
 
 ## 🏷️ Auto Auction
 
-<!-- IMAGE: Auto Auction page in the panel -->
+Choose what to sell and AutoDonut lists it, one stack after another.
 
-Choose the items to sell and AutoDonut lists them for you, one after another.
-
-- **Any slot:** items can sit anywhere in your inventory. AutoDonut moves each stack to your hotbar, selects it and lists it.
-- **Flexible pricing:** set a price per item or per stack, using shorthand like `500`, `1.5k` or `2m`.
-- **Exact or varied amounts:** list a fixed amount every time, or a random amount between a minimum and a maximum.
-- **Speed you control:** every delay scales with your speed setting, from careful to fast.
-- **Keep moving:** choose whether it briefly holds you still while it lists, or waits until you stop walking.
-- **Lag-proof:** it confirms each move with the server before running `/ah`, so it never lists an empty hand.
-- **Quick Sell (R):** list the item in your hand right away, with your saved price filled in.
-- **Continue now (Y):** skip the current wait whenever you want.
+- **Any slot:** items can sit anywhere in your inventory. It brings each one to your hand, lists it, and puts you back on your own slot when the batch is done.
+- **Flexible prices:** per item or per stack, with shorthand like `900`, `1.5k` or `2m`.
+- **Exact or random amounts:** a fixed amount every time, or anything between a min and max.
+- **Knows your auction slots:** it reads *Your Items* when you join, tracks every listing, sale and collection, and waits for a sale when you're full.
+- **Unsold items:** tells you by name which listings expired.
+- **Auction Quick Sell ready:** turns off confirming when Donut's Quick Sell skips the confirm screen, and turns it back on if the screen returns.
+- **Keep moving:** it briefly holds you still, or waits until you stop.
+- **Quick Sell key (R):** list what's in your hand now with your saved price.
+- **Continue now (Y):** skip the current wait.
 
 ---
+
+<p align="center"><img src="https://raw.githubusercontent.com/Valcon1910/AutoDonut/main/docs/curseforge/buy.png" alt="Auto Buy" width="100%"></p>
 
 ## 🛒 Auto Buy
 
-<!-- IMAGE: Auto Buy rules or a purchase in progress -->
+Set the items you want and the most you'll pay. AutoDonut watches the auction house for you.
 
-Set the items you want and the most you'll pay, and AutoDonut watches the auction house for you.
-
-- **Two modes:** *Search* checks specific items, while *Browse* scans the newest listings.
-- **Out of your way:** its menus open off screen, so you can keep playing while it works.
-- **Honest counting:** a purchase only counts once the item is actually in your inventory.
-- **Pause or resume (J):** pause it at any moment with one key.
+- **Search or Browse:** check specific items, or scan the newest listings.
+- **Budget per item:** it never pays more than you allow.
+- **Off screen:** its menus stay hidden, so you keep playing.
+- **Honest counting:** a purchase only counts once the item is in your inventory.
+- **Pause or resume (J)** at any time.
 
 ---
+
+<p align="center"><img src="https://raw.githubusercontent.com/Valcon1910/AutoDonut/main/docs/curseforge/safety.png" alt="Safety settings" width="100%"></p>
 
 ## 🛡️ Safety first
 
-<!-- IMAGE: Safety settings page -->
+Every action is timed like a real player, and AutoDonut backs off when the server pushes back.
 
-Automation should be careful. AutoDonut is built to behave like a player and to back off when the server pushes back.
-
-- Random delays and reaction times instead of fixed, robotic timing.
+- Random delays and reaction times, never fixed robotic timing.
+- **Gap between items:** list a batch instantly or with a pause you choose.
 - Optional random breaks during long sessions.
-- Pauses automatically while chat or any other menu is open.
-- Stops when the server refuses a listing, and pauses for a few minutes after repeated failures.
-- Can be locked to Donut SMP, so it never runs on other servers.
+- Pauses while chat or another menu is open.
+- Stops when the server refuses a listing.
+- Can be locked to Donut SMP, so it never runs anywhere else.
 
 ---
+
+<p align="center"><img src="https://raw.githubusercontent.com/Valcon1910/AutoDonut/main/docs/curseforge/hud.png" alt="Look-at HUD" width="100%"></p>
 
 ## 👁️ Look-at HUD
 
-<!-- IMAGE: HUD styles side by side -->
+A clean card for whatever you're looking at, plus a status line showing what AutoDonut is doing.
 
-A clean card for whatever block or entity you're looking at.
-
-- A smooth mining progress bar.
-- The right tool and the tier it needs.
-- Five styles (AutoDonut, Jade, Compact, Large, Minimal), with live previews while you pick.
+- Smooth mining progress bar.
+- The right tool and the tier the block needs.
+- Five styles (AutoDonut, Jade, Compact, Large, Minimal) with live previews.
 
 ---
+
+<p align="center"><img src="https://raw.githubusercontent.com/Valcon1910/AutoDonut/main/docs/curseforge/panel.png" alt="Control panel" width="100%"></p>
 
 ## 🎛️ Control panel
 
-<!-- IMAGE: Home page of the panel -->
+Everything lives in one animated panel. Open it with **K**.
 
-Everything lives in one animated panel with Home, Features, System and Appearance pages.
-
-- Dark and light themes plus custom accent colours.
-- Built-in changelog and update checker, so you always know what's new.
-- Bonus: the F3+1 profiler chart becomes a 3D donut with readable names.
+- Dark and light modes with 8 accent colours.
+- Built-in changelog and update checker.
+- Streamer Mode hides AutoDonut from recordings.
+- Bonus: the F3+1 profiler chart becomes a donut 🍩.
 
 ---
 
-## 📦 Requirements
+<p align="center"><img src="https://raw.githubusercontent.com/Valcon1910/AutoDonut/main/docs/curseforge/requirements.png" alt="Requirements" width="100%"></p>
 
-<!-- IMAGE: Requirements strip -->
+## 📦 Requirements
 
 | | |
 |---|---|
@@ -100,12 +109,14 @@ Everything lives in one animated panel with Home, Features, System and Appearanc
 
 | Key | Action |
 |---|---|
-| K | Open AutoDonut |
-| R | Quick Sell the held item |
-| Y | Auto Auction: continue now |
-| J | Auto Buy: pause or resume |
+| **K** | Open AutoDonut |
+| **R** | Quick Sell the held item |
+| **Y** | Auto Auction: continue now |
+| **J** | Auto Buy: pause or resume |
 
-You can change every key in Options → Controls.
+Change any key in Options → Controls.
+
+💡 **Tip:** turn on **Auction Quick Sell** in Donut SMP's settings for the fastest listings.
 
 ---
 
