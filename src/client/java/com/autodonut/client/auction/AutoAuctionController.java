@@ -105,6 +105,8 @@ public final class AutoAuctionController {
 	/** Size of the stack a split just made (in {@link #slot}), until the server confirms it; else 0. */
 	private int splitMade;
 	private int splitRetries;
+	/** Donut's Auction Quick Sell is on: listings go through without a confirm screen. */
+	private boolean noConfirmPrompt;
 	private volatile long syncedAt;
 	private long laggingUntil;
 	private boolean lagging;
@@ -1039,6 +1041,8 @@ public final class AutoAuctionController {
 			screen = mc.gui.screen();
 		}
 		if (screen != null && !(screen instanceof AutoDonutScreen) && !(screen instanceof ChatScreen) && looksLikeSellPrompt(screen)) {
+			if (noConfirmPrompt) com.autodonut.AutoDonut.LOGGER.info("[AutoDonut] Confirm screen is back (Auction Quick Sell off)");
+			noConfirmPrompt = false;
 			confirmScreen = screen;
 			setPhase(Phase.CONFIRMING);
 			// A visible prompt gets a human-like pause. A hidden one is answered right away: while
@@ -1048,6 +1052,14 @@ public final class AutoAuctionController {
 					? now + humanizer.between(40, 110)
 					: now + Math.round(humanizer.between(300, 850) * AutoDonutConfig.get().speedFactor());
 			status = "Confirming listing";
+		} else if (serverConfirmed) {
+			// Listed with no confirm screen at all: Donut's "Auction Quick Sell" setting is on. Move
+			// on right away instead of waiting for a prompt that never comes; a prompt showing up
+			// again later is answered as usual.
+			if (!noConfirmPrompt) com.autodonut.AutoDonut.LOGGER.info("[AutoDonut] Listed without a confirm screen (Auction Quick Sell on)");
+			noConfirmPrompt = true;
+			setPhase(Phase.RESTORE);
+			phaseUntil = now + humanizer.between(150, 400);
 		} else if (now > phaseUntil) {
 			LocalPlayer player = mc.player;
 			boolean itemStillThere = player != null && !serverConfirmed && stillMatches(sourceStack(player));

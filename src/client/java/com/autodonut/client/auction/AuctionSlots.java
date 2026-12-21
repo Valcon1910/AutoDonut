@@ -59,6 +59,8 @@ public final class AuctionSlots {
 	private int tries;
 	/** After a check gave up, an /ah menu that still arrives is closed instead of shown, until then. */
 	private long lateMenuUntil;
+	/** Titles of the menus the check went through, to recognise them when Donut reopens one. */
+	private final java.util.Set<String> seenTitles = new java.util.HashSet<>();
 
 	private AuctionSlots() {
 	}
@@ -124,7 +126,7 @@ public final class AuctionSlots {
 			closeAuctionMenu();
 			// Donut can reopen the main /ah menu when Your Items closes: keep closing auction
 			// menus for a few seconds after the check.
-			lateMenuUntil = Math.max(lateMenuUntil, System.currentTimeMillis() + 4_000);
+			lateMenuUntil = Math.max(lateMenuUntil, System.currentTimeMillis() + 6_000);
 		}
 		phase = Phase.IDLE;
 		phantom = null;
@@ -132,10 +134,13 @@ public final class AuctionSlots {
 	}
 
 	/** Whether a screen is one of Donut's auction menus (/ah, Your Items...). */
-	private static boolean isAuctionMenu(Screen screen) {
-		if (!(screen instanceof AbstractContainerScreen<?>)) return false;
+	private boolean isAuctionMenu(Screen screen) {
+		if (!(screen instanceof AbstractContainerScreen<?> c)) return false;
 		String t = screen.getTitle().getString().toLowerCase(Locale.ROOT);
-		return t.contains("auction") || t.contains("your items");
+		// By title, by a title seen during the check (Donut's /ah home has its own title), or by
+		// content: the /ah home is the menu with the "Your Items" chest in it.
+		return t.contains("auction") || t.contains("your items") || seenTitles.contains(t)
+				|| findSlot(c.getMenu(), "your items") >= 0;
 	}
 
 	/**
@@ -227,13 +232,21 @@ public final class AuctionSlots {
 			return;
 		}
 		AbstractContainerMenu menu = player.containerMenu;
-		if (phantom == null && isAuctionMenu(mc.gui.screen())) phantom = mc.gui.screen();
+		// Follow the menu actually open: a phantom whose menu the server replaced is stale, and a
+		// menu that reached the screen (instead of staying hidden) is the one to read and close.
+		if (phantom instanceof AbstractContainerScreen<?> pc && pc.getMenu() != player.containerMenu) phantom = null;
+		if (mc.gui.screen() instanceof AbstractContainerScreen<?> sc && sc.getMenu() == player.containerMenu
+				&& player.containerMenu != player.inventoryMenu) phantom = sc;
 		boolean open = menu != player.inventoryMenu && phantom != null;
 		switch (phase) {
 			case OPEN_AH -> {
 				if (!open) return;
 				int yours = findSlot(menu, "your items");
 				if (yours < 0) return;
+				seenTitles.add(title());
+				if (mc.gui.screen() instanceof AbstractContainerScreen<?>) {
+					seenTitles.add(mc.gui.screen().getTitle().getString().toLowerCase(Locale.ROOT));
+				}
 				containerId = menu.containerId;
 				if (!InventoryActions.leftClick(mc, menu.containerId, yours)) {
 					reset();
@@ -325,8 +338,9 @@ public final class AuctionSlots {
 		fullReported = false;
 		LocalPlayer player = Minecraft.getInstance().player;
 		if (player != null && !unsold.isEmpty()) {
-			AutoAuctionController.notifyPlayer(player, (unsold.size() == 1 ? "This item didn't sell" : unsold.size() + " items didn't sell")
-					+ " and still uses an auction slot: " + String.join(", ", unsold) + ". Collect it in /ah → Your Items.");
+			AutoAuctionController.notifyPlayer(player, (unsold.size() == 1 ? "Your item was not sold: " : unsold.size() + " of your items were not sold: ")
+					+ String.join(", ", unsold) + ". " + (unsold.size() == 1 ? "It still uses" : "They still use")
+					+ " an auction slot, collect " + (unsold.size() == 1 ? "it" : "them") + " in /ah → Your Items.");
 		}
 		AutoDonut.LOGGER.info("[AutoDonut] Auction slots: {} of {} in use", used, max);
 	}
