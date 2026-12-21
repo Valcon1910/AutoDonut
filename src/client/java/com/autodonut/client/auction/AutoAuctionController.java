@@ -105,6 +105,8 @@ public final class AutoAuctionController {
 	/** Size of the stack a split just made (in {@link #slot}), until the server confirms it; else 0. */
 	private int splitMade;
 	private int splitRetries;
+	/** The slot the player had selected before a batch of listings began; selected again after the last one. */
+	private int batchHome = -1;
 	private volatile long syncedAt;
 	private long laggingUntil;
 	private boolean lagging;
@@ -545,7 +547,7 @@ public final class AutoAuctionController {
 		}
 		if (quickRule == null && phase == Phase.IDLE && AuctionSlots.get().full()) {
 			AuctionSlots s = AuctionSlots.get();
-			status = s.known() ? s.max() + " auction slots used, waiting for a sale" : "Auction slots full, waiting for a sale";
+			status = "Auction slots used";
 			return;
 		}
 		if (phase == Phase.AWAIT_CONFIRM) {
@@ -803,6 +805,7 @@ public final class AutoAuctionController {
 		}
 		setPhase(Phase.PRE_SEND);
 		swapRetries = 0;
+		if (batchHome < 0) batchHome = player.getInventory().getSelectedSlot();
 		phaseUntil = now + Math.round(humanizer.handling() * AutoDonutConfig.get().speedFactor());
 		status = "Preparing listing";
 	}
@@ -849,14 +852,26 @@ public final class AutoAuctionController {
 		if (mc.gameMode != null) ((com.autodonut.mixin.client.MultiPlayerGameModeAccessor) mc.gameMode).autodonut$setCarriedIndex(hotbar);
 	}
 
+	/** After the last listing of a batch: select the slot the player had before it began. */
+	private void returnHome(LocalPlayer player) {
+		int home = batchHome;
+		batchHome = -1;
+		if (home >= 0 && home != player.getInventory().getSelectedSlot()) selectSlot(player, home);
+	}
+
 	private void restoreHand() {
 		Minecraft mc = Minecraft.getInstance();
 		LocalPlayer player = mc.player;
 		if (player != null) {
-			if (handMode == 3) {
-				// Back to the slot the player had, unless they picked another one meanwhile.
+			if (handMode == 3 || handMode == 0) {
+				// Stay on this slot: the next item of the batch is selected from here, and the
+				// player's own slot comes back once the batch is done (see returnHome).
+				// If the player scrolled meanwhile, their choice wins and the batch won't override it.
 				int current = player.getInventory().getSelectedSlot();
-				selectSlot(player, current == slot ? heldSlot : current);
+				if (current != slot) {
+					batchHome = -1;
+					selectSlot(player, current);
+				}
 			} else if (handMode == 1) {
 				// Tell the server about the slot the player actually has selected (they may have scrolled).
 				player.connection.send(new ServerboundSetCarriedItemPacket(player.getInventory().getSelectedSlot()));
@@ -869,7 +884,10 @@ public final class AutoAuctionController {
 				if (!InventoryActions.swap(mc, menuSlot(slot), heldSlot)) {
 					com.autodonut.AutoDonut.LOGGER.warn("Couldn't swap the listed item's slot back");
 				}
-				if (playerPick >= 0 && playerPick != player.getInventory().getSelectedSlot()) selectSlot(player, playerPick);
+				if (playerPick >= 0 && playerPick != player.getInventory().getSelectedSlot()) {
+					batchHome = -1;
+					selectSlot(player, playerPick);
+				}
 			}
 		}
 		handMode = 0;
@@ -1302,7 +1320,9 @@ public final class AutoAuctionController {
 			AuctionSlots.get().onListed();
 		}
 
-		if (!unchanged && hasMoreToList(inv, cfg, now)) {
+		boolean more = !unchanged && hasMoreToList(inv, cfg, now);
+		if (!more) returnHome(player);
+		if (more) {
 			// More of the same job waiting: keep going at a quick, still irregular pace (no breaks mid-batch).
 			// "Gap between items" (Safety): instant, or a pause that varies around the chosen time.
 			int gap = cfg.itemGapTenths * 100;
@@ -1425,13 +1445,9 @@ public final class AutoAuctionController {
 	 * main inventory failed until the player rejoined. Close such a leftover; keep a real one.
 	 */
 	/** A free hotbar slot if there is one, otherwise the one after the selected slot. */
+	/** An inventory item is brought into the active (selected) hotbar slot. */
 	private static int hotbarTarget(Inventory inv) {
-		int selected = inv.getSelectedSlot();
-		if (inv.getItem(selected).isEmpty()) return selected;
-		for (int i = 0; i < 9; i++) {
-			if (inv.getItem(i).isEmpty()) return i;
-		}
-		return (selected + 1) % 9;
+		return inv.getSelectedSlot();
 	}
 
 	private boolean movedIntoHotbar(LocalPlayer player) {

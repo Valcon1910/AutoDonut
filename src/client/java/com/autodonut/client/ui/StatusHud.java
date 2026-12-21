@@ -23,6 +23,25 @@ public final class StatusHud {
 	}
 
 	public static void extract(GuiGraphicsExtractor graphics, DeltaTracker deltaTracker) {
+		// With a menu showing, the HUD pass sits under the menu's blur (an empty blue box);
+		// the badge is drawn after the menu instead, see extractOverScreen.
+		if (menuShowing()) return;
+		draw(graphics);
+	}
+
+	/** Called after a screen has drawn, so the badge appears crisp on top of it. */
+	public static void extractOverScreen(GuiGraphicsExtractor graphics, net.minecraft.client.gui.screens.Screen screen) {
+		if (screen instanceof AutoDonutScreen || !menuShowing()) return;
+		draw(graphics);
+	}
+
+	private static boolean menuShowing() {
+		net.minecraft.client.gui.screens.Screen open = Minecraft.getInstance().gui.screen();
+		return open != null && !AutoAuctionController.get().isHidden(open) && !AutoBuyController.get().isHidden(open)
+				&& !com.autodonut.client.auction.AuctionSlots.get().isHidden(open);
+	}
+
+	private static void draw(GuiGraphicsExtractor graphics) {
 		Minecraft mc = Minecraft.getInstance();
 		AutoDonutConfig cfg = AutoDonutConfig.get();
 		AutoAuctionController auction = AutoAuctionController.get();

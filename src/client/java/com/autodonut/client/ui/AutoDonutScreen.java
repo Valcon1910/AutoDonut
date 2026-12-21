@@ -1476,7 +1476,7 @@ public class AutoDonutScreen extends Screen {
 		String subtitle = switch (page) {
 			case HOME -> "Your Donut SMP companion.";
 			case AUCTION -> cfg.donutNoConfirm ? "Pick items to sell. Matching stacks are listed on /ah automatically."
-					: "Recommended: turn on Auction Quick Sell in Donut SMP's settings for faster listings.";
+					: "Tip: turn on Auction Quick Sell in Donut's settings.";
 			case AUTOBUY -> "Pick items to buy. Listings within your budget are bought from /ah.";
 			case SAFETY -> "Pacing that keeps every action irregular and human.";
 			case HUD -> "What AutoDonut shows on screen while you play.";
