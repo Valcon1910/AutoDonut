@@ -105,8 +105,6 @@ public final class AutoAuctionController {
 	/** Size of the stack a split just made (in {@link #slot}), until the server confirms it; else 0. */
 	private int splitMade;
 	private int splitRetries;
-	/** Donut's Auction Quick Sell is on: listings go through without a confirm screen. */
-	private boolean noConfirmPrompt;
 	private volatile long syncedAt;
 	private long laggingUntil;
 	private boolean lagging;
@@ -1025,7 +1023,7 @@ public final class AutoAuctionController {
 			// back now would make it see an empty hand. It's restored once Donut has answered.
 			setPhase(Phase.AWAIT_CONFIRM);
 			phaseUntil = now + Math.round(CONFIRM_RETRY_MS * lagScale());
-			status = "Waiting for confirmation";
+			status = cfg.donutNoConfirm ? "Listing (no confirm screen)" : "Waiting for confirmation";
 		} else {
 			setPhase(Phase.RESTORE);
 			phaseUntil = now + humanizer.between(700, 1600);
@@ -1041,8 +1039,7 @@ public final class AutoAuctionController {
 			screen = mc.gui.screen();
 		}
 		if (screen != null && !(screen instanceof AutoDonutScreen) && !(screen instanceof ChatScreen) && looksLikeSellPrompt(screen)) {
-			if (noConfirmPrompt) com.autodonut.AutoDonut.LOGGER.info("[AutoDonut] Confirm screen is back (Auction Quick Sell off)");
-			noConfirmPrompt = false;
+			setNoConfirm(false);
 			confirmScreen = screen;
 			setPhase(Phase.CONFIRMING);
 			// A visible prompt gets a human-like pause. A hidden one is answered right away: while
@@ -1052,12 +1049,11 @@ public final class AutoAuctionController {
 					? now + humanizer.between(40, 110)
 					: now + Math.round(humanizer.between(300, 850) * AutoDonutConfig.get().speedFactor());
 			status = "Confirming listing";
-		} else if (serverConfirmed) {
+		} else if (serverConfirmed || (now - phaseStartedAt > 1500 && phantom == null && mc.player != null && !stillMatches(sourceStack(mc.player)))) {
 			// Listed with no confirm screen at all: Donut's "Auction Quick Sell" setting is on. Move
 			// on right away instead of waiting for a prompt that never comes; a prompt showing up
 			// again later is answered as usual.
-			if (!noConfirmPrompt) com.autodonut.AutoDonut.LOGGER.info("[AutoDonut] Listed without a confirm screen (Auction Quick Sell on)");
-			noConfirmPrompt = true;
+			setNoConfirm(true);
 			setPhase(Phase.RESTORE);
 			phaseUntil = now + humanizer.between(150, 400);
 		} else if (now > phaseUntil) {
@@ -1078,6 +1074,19 @@ public final class AutoAuctionController {
 	 * Only screens that are about selling count as the confirm prompt; anything else that
 	 * happens to open (resource pack prompts, server welcome dialogs, ...) is left alone.
 	 */
+	/** Remembers (across restarts) whether Donut asks for a confirm screen, and says when it changes. */
+	private static void setNoConfirm(boolean on) {
+		AutoDonutConfig cfg = AutoDonutConfig.get();
+		if (cfg.donutNoConfirm == on) return;
+		cfg.donutNoConfirm = on;
+		AutoDonutConfig.save();
+		com.autodonut.AutoDonut.LOGGER.info("[AutoDonut] Donut Auction Quick Sell {}", on ? "on: no confirm screen" : "off: confirm screen is back");
+		LocalPlayer player = Minecraft.getInstance().player;
+		if (player != null) notifyPlayer(player, on
+				? "Donut's Auction Quick Sell is on: listing without the confirm screen."
+				: "The confirm screen is back: confirming listings again.");
+	}
+
 	private static boolean looksLikeSellPrompt(Screen screen) {
 		String title = screen.getTitle().getString().toLowerCase(Locale.ROOT);
 		for (String w : new String[]{"sell", "sure", "confirm", "auction", "listing", "price"}) {

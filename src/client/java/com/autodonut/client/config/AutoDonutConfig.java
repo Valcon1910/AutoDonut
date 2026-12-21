@@ -52,6 +52,8 @@ public class AutoDonutConfig {
 	public boolean showHud = true;
 	public boolean autoConfirm = true;
 	public boolean confirmInBackground = true;
+	/** Detected, not set by hand: Donut's "Auction Quick Sell" is on, so listings get no confirm screen. */
+	public boolean donutNoConfirm = false;
 	/** Answer hidden confirm prompts right away (keeps the moment inputs are blocked tiny). */
 	public boolean instantBackgroundConfirm = true;
 	/** Freeze Auto Auction while the AutoDonut panel is open. */
