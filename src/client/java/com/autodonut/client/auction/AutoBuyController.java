@@ -457,7 +457,7 @@ public final class AutoBuyController {
 			status = "Waiting until you stand still";
 			return;
 		}
-		if (AutoAuctionController.get().busy() || AuctionSlots.get().busy()) {
+		if (AutoAuctionController.get().busy() || AuctionSlots.get().busy() || MarketWatch.get().busy()) {
 			// Timers keep running while Auto Auction lists; a check that comes due waits at zero
 			// until the listing is done, then goes right away.
 			ruleCursor = cursorBefore;

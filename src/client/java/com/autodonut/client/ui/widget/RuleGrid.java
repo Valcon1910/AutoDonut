@@ -8,9 +8,7 @@ import java.util.function.Consumer;
 import net.minecraft.world.item.ItemStack;
 
 import com.autodonut.client.auction.ItemIndex;
-import com.autodonut.client.config.AuctionRule;
 import com.autodonut.client.config.BuyRule;
-import com.autodonut.client.config.PriceFormat;
 import com.autodonut.client.ui.Anim;
 import com.autodonut.client.ui.Ui;
 import com.autodonut.client.ui.UiSounds;
@@ -41,42 +39,6 @@ public class RuleGrid<R> extends Widget {
 		/** Second line of the add card: for an empty grid, and otherwise. */
 		String addHint(boolean empty);
 	}
-
-	/** Auto Auction items: quantity and price, with a stack-size meter. */
-	public static final Adapter<AuctionRule> AUCTION = new Adapter<>() {
-		public List<String> items(AuctionRule r) {
-			return r.items;
-		}
-
-		public boolean enabled(AuctionRule r) {
-			return r.enabled;
-		}
-
-		public void setEnabled(AuctionRule r, boolean on) {
-			r.enabled = on;
-		}
-
-		public boolean ready(AuctionRule r) {
-			return r.isComplete();
-		}
-
-		public String unfinishedTag() {
-			return "Set price";
-		}
-
-		public String detail(AuctionRule r) {
-			return r.quantityText() + "  -  $" + PriceFormat.format(r.price()) + (r.pricePerItem ? " each" : " per stack");
-		}
-
-		public float[] meter(AuctionRule r) {
-			boolean exact = r.mode == com.autodonut.client.config.QuantityMode.EXACTLY;
-			return new float[]{(exact ? r.amount - 1 : r.min - 1) / 64f, (exact ? r.amount : r.max) / 64f};
-		}
-
-		public String addHint(boolean empty) {
-			return empty ? "Choose what to sell" : "Sell another item";
-		}
-	};
 
 	/** Auto Buy items: budget and speed, with a purchase-limit meter. */
 	public static final Adapter<BuyRule> BUY = new Adapter<>() {

@@ -41,6 +41,15 @@ public final class AutoAuctionClientTest implements FabricClientGameTest {
 				return;
 			}
 			server.runCommand("clear @a");
+			if (System.getenv("AUTODONUT_DESK") != null) {
+				ctx.runOnClient(mc -> {
+					AutoDonutConfig.get().onlyOnDonut = false;
+					AutoDonutConfig.get().serverCheck = false;
+				});
+				deskTests(ctx, server);
+				System.out.println("[AutoDonutTest] PASSED (desk only)");
+				return;
+			}
 			server.runCommand("item replace entity @a hotbar.0 with stone_sword");
 			server.runCommand("item replace entity @a hotbar.2 with cobblestone 5");
 			server.runCommand("item replace entity @a hotbar.3 with dirt 7");
@@ -100,6 +109,8 @@ public final class AutoAuctionClientTest implements FabricClientGameTest {
 			ctx.runOnClient(mc -> AutoDonutConfig.get().auctionWaitStill = false);
 			ctx.waitTicks(20);
 
+			deskTests(ctx, server);
+
 			// Auto Buy: cheapest diamond within budget, confirmed off screen (chest menu, then dialog).
 			ctx.runOnClient(mc -> {
 				AutoDonutConfig cfg = AutoDonutConfig.get();
@@ -128,6 +139,107 @@ public final class AutoAuctionClientTest implements FabricClientGameTest {
 			ctx.runOnClient(mc -> mc.getDebugOverlay().toggleProfilerChart());
 			System.out.println("[AutoDonutTest] PASSED");
 		}
+	}
+
+	private static AuctionRule rule(String item, String price, int amount, com.autodonut.client.config.PriceMode mode) {
+		AuctionRule r = new AuctionRule();
+		r.items.add(item);
+		r.priceText = price;
+		r.mode = QuantityMode.EXACTLY;
+		r.amount = amount;
+		r.priceMode = mode;
+		r.enabled = true;
+		return r;
+	}
+
+	private static void setHost(String value) {
+		try {
+			var f = com.autodonut.client.ServerContext.class.getDeclaredField("host");
+			f.setAccessible(true);
+			f.set(null, value);
+		} catch (ReflectiveOperationException e) {
+			throw new RuntimeException(e);
+		}
+	}
+
+	private static void sellOnly(AuctionRule... rules) {
+		AutoDonutConfig cfg = AutoDonutConfig.get();
+		cfg.minDelaySeconds = 1;
+		cfg.maxDelaySeconds = 2;
+		cfg.randomBreaks = false;
+		cfg.maxListingsPerHour = 60;
+		cfg.rules.clear();
+		cfg.rules.addAll(java.util.List.of(rules));
+		cfg.autoAuctionEnabled = true;
+		AutoAuctionController.get().skipWait();
+	}
+
+	/** The auction desk: selling order, market price with merging, the price floor and relisting. */
+	private void deskTests(ClientGameTestContext ctx, net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext server) {
+		var fixed = com.autodonut.client.config.PriceMode.FIXED;
+		var lowest = com.autodonut.client.config.PriceMode.LOWEST;
+		MockDonutServer.useDialog = false;
+		server.runCommand("clear @a");
+
+		// Order: the first item of the list goes first, wherever it is in the inventory.
+		MockDonutServer.SOLD.clear();
+		ctx.runOnClient(mc -> AutoDonutConfig.get().autoAuctionEnabled = false);
+		server.runCommand("item replace entity @a hotbar.1 with cobblestone 1");
+		server.runCommand("item replace entity @a inventory.9 with dirt 1");
+		ctx.waitTicks(5);
+		ctx.runOnClient(mc -> sellOnly(rule("minecraft:dirt", "20", 1, fixed), rule("minecraft:cobblestone", "10", 1, fixed)));
+		ctx.waitFor(mc -> MockDonutServer.SOLD.size() >= 2, 20 * 60);
+		System.out.println("[AutoDonutTest] desk order: " + MockDonutServer.SOLD);
+		check(MockDonutServer.SOLD.get(0).contains("dirt"), "the first item in the list wasn't sold first: " + MockDonutServer.SOLD);
+		ctx.waitFor(mc -> !AutoAuctionController.get().busy(), 20 * 20);
+
+		// Market price and merging: 40 + 30 iron become 64, sold 1% under the lowest real listing.
+		MockDonutServer.SOLD.clear();
+		int clicks = MockDonutServer.listingClicks;
+		screenOpened = false;
+		ctx.runOnClient(mc -> sellOnly(rule("minecraft:iron_ingot", "1000", 64, lowest)));
+		server.runCommand("item replace entity @a hotbar.4 with iron_ingot 40");
+		server.runCommand("item replace entity @a inventory.12 with iron_ingot 30");
+		ctx.waitFor(mc -> {
+			if (mc.gui.screen() != null) screenOpened = true;
+			return !MockDonutServer.SOLD.isEmpty();
+		}, 20 * 60);
+		ctx.waitFor(mc -> !AutoAuctionController.get().busy(), 20 * 20);
+		ctx.waitTicks(20);
+		int left = ctx.computeOnClient(mc -> mc.player.getInventory().countItem(net.minecraft.world.item.Items.IRON_INGOT));
+		System.out.println("[AutoDonutTest] desk market: " + MockDonutServer.SOLD + " left=" + left + " screenOpened=" + screenOpened);
+		check(MockDonutServer.SOLD.equals(java.util.List.of("minecraft:iron_ingot x64 $5702")), "wrong market listing: " + MockDonutServer.SOLD);
+		check(left == 6, "iron went missing while merging: " + left);
+		check(!screenOpened, "a menu showed during the price check");
+		check(MockDonutServer.listingClicks == clicks, "the price check clicked a listing");
+
+		// Floor: the market is under the lowest accepted price, so nothing is listed.
+		MockDonutServer.SOLD.clear();
+		AuctionRule held = rule("minecraft:iron_ingot", "10k", 64, lowest);
+		ctx.runOnClient(mc -> sellOnly(held));
+		server.runCommand("item replace entity @a hotbar.4 with iron_ingot 64");
+		ctx.waitTicks(160);
+		String note = ctx.computeOnClient(mc -> String.valueOf(AutoAuctionController.get().note(held)));
+		System.out.println("[AutoDonutTest] desk floor: sold=" + MockDonutServer.SOLD + " note=" + note);
+		check(MockDonutServer.SOLD.isEmpty() && note.contains("Held back"), "sold under the floor: " + MockDonutServer.SOLD + " " + note);
+
+		// Relisting: an expired emerald is collected from Your Items and listed again.
+		server.runCommand("clear @a");
+		MockDonutServer.expiredWaiting = true;
+		ctx.runOnClient(mc -> {
+			setHost("donutsmp.net");
+			sellOnly(rule("minecraft:emerald", "777", 1, fixed));
+			com.autodonut.client.auction.AuctionSlots.get().onJoin();
+		});
+		ctx.waitFor(mc -> !MockDonutServer.SOLD.isEmpty(), 20 * 60);
+		ctx.waitFor(mc -> !AutoAuctionController.get().busy(), 20 * 20);
+		var slots = com.autodonut.client.auction.AuctionSlots.get();
+		String count = slots.used() + "/" + slots.max();
+		System.out.println("[AutoDonutTest] desk relist: " + MockDonutServer.SOLD + " slots=" + count);
+		check(MockDonutServer.SOLD.equals(java.util.List.of("minecraft:emerald x1 $777")), "the expired item wasn't relisted: " + MockDonutServer.SOLD);
+		check(count.equals("2/3"), "wrong slot count after relisting: " + count);
+		ctx.runOnClient(mc -> setHost(null));
+		ctx.waitTicks(40);
 	}
 
 	private void buyStandingStill(ClientGameTestContext ctx, String kind) {
@@ -258,6 +370,7 @@ public final class AutoAuctionClientTest implements FabricClientGameTest {
 				r.mode = QuantityMode.EXACTLY;
 				r.amount = 1;
 				r.enabled = true;
+				if (cfg.rules.size() % 2 == 1) r.priceMode = com.autodonut.client.config.PriceMode.values()[1 + cfg.rules.size() / 2 % 2];
 				cfg.rules.add(r);
 			}
 			cfg.buyRules.clear();
@@ -296,6 +409,31 @@ public final class AutoAuctionClientTest implements FabricClientGameTest {
 			});
 			ctx.waitTicks(40);
 			ctx.takeScreenshot(net.fabricmc.fabric.api.client.gametest.v1.screenshot.TestScreenshotOptions.of("store-" + name.toLowerCase()));
+		}
+		for (String[] extra : new String[][] { { "auctionTab", "options" }, { "editRule", "edit" } }) {
+			ctx.runOnClient(mc -> {
+				try {
+					Object screen = mc.gui.screen();
+					Class<?> c = screen.getClass();
+					if (extra[1].equals("edit")) {
+						var m = c.getDeclaredMethod("editRule", AuctionRule.class);
+						m.setAccessible(true);
+						m.invoke(screen, AutoDonutConfig.get().rules.get(1));
+						return;
+					}
+					var f = c.getDeclaredField("auctionTab");
+					f.setAccessible(true);
+					f.set(screen, 1);
+					Class<?> pageType = Class.forName(c.getName() + "$Page");
+					var m = c.getDeclaredMethod("setPage", pageType);
+					m.setAccessible(true);
+					m.invoke(screen, pageType.getEnumConstants()[1]);
+				} catch (ReflectiveOperationException e) {
+					throw new RuntimeException(e);
+				}
+			});
+			ctx.waitTicks(40);
+			ctx.takeScreenshot(net.fabricmc.fabric.api.client.gametest.v1.screenshot.TestScreenshotOptions.of("store-" + extra[1]));
 		}
 		ctx.setScreen(() -> null);
 		// In game: the look-at HUD on a block and the status badge while Auto Auction works.

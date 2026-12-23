@@ -30,7 +30,7 @@ public final class AuctionSlots {
 		return INSTANCE;
 	}
 
-	private enum Phase { IDLE, OPEN_AH, OPEN_YOURS, READ, NEXT_PAGE }
+	private enum Phase { IDLE, OPEN_AH, OPEN_YOURS, READ, COLLECT, NEXT_PAGE }
 
 	/** Wait after joining before the check, so the world and the server's plugins are ready. */
 	private static final long JOIN_DELAY_MS = 3_000;
@@ -62,7 +62,25 @@ public final class AuctionSlots {
 	/** Titles of the menus the check went through, to recognise them when Donut reopens one. */
 	private final java.util.Set<String> seenTitles = new java.util.HashSet<>();
 
+	/** With relisting on, Your Items is looked at again this often for expired listings. */
+	private static final long RECHECK_MS = 30 * 60_000;
+	private long recheckAt;
+	private long lastMovedAt;
+	/** Relists per item name since it last sold. */
+	private final java.util.Map<String, Integer> relists = new java.util.HashMap<>();
+	private final java.util.List<String> collected = new java.util.ArrayList<>();
+	private String collecting = "";
+	private int collectingCount;
+	/** Collecting didn't work in this check: count only. */
+	private boolean collectFailed;
+	private String lastUnsold = "";
+
 	private AuctionSlots() {
+	}
+
+	/** While an /ah menu that arrives is taken for a leftover of the check and closed. */
+	public boolean closingLateMenus() {
+		return System.currentTimeMillis() < lateMenuUntil;
 	}
 
 	public boolean busy() {
@@ -96,12 +114,16 @@ public final class AuctionSlots {
 		// The last known count stays until the new check replaces it, so a check that fails can't
 		// make full slots look free.
 		tries = 0;
+		lastUnsold = "";
+		recheckAt = 0;
 		checkAt = System.currentTimeMillis() + JOIN_DELAY_MS;
 	}
 
 	public void onDisconnect() {
 		reset();
 		checkAt = 0;
+		recheckAt = 0;
+		relists.clear();
 	}
 
 	/** A listing went through. */
@@ -111,6 +133,8 @@ public final class AuctionSlots {
 
 	/** Chat from the server: a sale frees a slot, "too many listed items" means full. */
 	public void onGameMessage(String lower) {
+		int sold = lower.indexOf(" bought your ");
+		if (sold >= 0) relists.keySet().removeIf(name -> lower.startsWith(name, sold + 13) || lower.contains(" " + name + " for "));
 		if (lower.contains(" bought your ") || lower.contains("you collected your item")) {
 			if (used > 0) used--;
 			if (fullReported && known() && used >= max) used = max - 1;
@@ -169,7 +193,7 @@ public final class AuctionSlots {
 			// An auction menu right after the check (Donut reopening /ah, or a check that gave up):
 			// close it instead of showing it. If its menu isn't in place yet, it opens and the next
 			// tick presses Escape on it.
-			if (System.currentTimeMillis() < lateMenuUntil && player != null && isAuctionMenu(screen)
+			if (System.currentTimeMillis() < lateMenuUntil && !AutoBuyController.get().busy() && player != null && isAuctionMenu(screen)
 					&& screen instanceof AbstractContainerScreen<?> c && c.getMenu() == player.containerMenu
 					&& player.containerMenu != player.inventoryMenu) {
 				player.closeContainer();
@@ -196,16 +220,25 @@ public final class AuctionSlots {
 		LocalPlayer player = mc.player;
 		long now = System.currentTimeMillis();
 		if (player == null) return;
-		if (phase == Phase.IDLE && now < lateMenuUntil && isAuctionMenu(mc.gui.screen())) {
+		if (phase == Phase.IDLE && now < lateMenuUntil && !AutoBuyController.get().busy() && isAuctionMenu(mc.gui.screen())) {
 			// One got onto the screen anyway: press Escape on it.
 			mc.gui.screen().onClose();
+		}
+		var v = player.getDeltaMovement();
+		if (v.x * v.x + v.z * v.z > 0.003) lastMovedAt = now;
+		if (phase == Phase.IDLE && checkAt == 0 && recheckAt != 0 && now >= recheckAt && now - lastMovedAt > 1_000
+				&& AutoDonutConfig.get().relistExpired && AutoAuctionController.get().isActive()
+				&& !AutoAuctionController.get().inCombat() && !AutoAuctionController.get().lagging()) {
+			tries = 0;
+			recheckAt = 0;
+			checkAt = now;
 		}
 		if (phase == Phase.IDLE) {
 			if (checkAt == 0 || now < checkAt) return;
 			AutoDonutConfig cfg = AutoDonutConfig.get();
 			if (!cfg.autoAuctionEnabled || !ServerContext.isOnDonut()) return;
 			if (mc.gui.screen() != null || player.containerMenu != player.inventoryMenu
-					|| AutoAuctionController.get().busy() || AutoBuyController.get().busy()) {
+					|| AutoAuctionController.get().busy() || AutoBuyController.get().busy() || MarketWatch.get().busy()) {
 				checkAt = now + 1_000;
 				return;
 			}
@@ -213,6 +246,8 @@ public final class AuctionSlots {
 			pages = 0;
 			seenPages.clear();
 			unsold.clear();
+			collected.clear();
+			collectFailed = false;
 			countUsed = 0;
 			countMax = 0;
 			player.connection.sendCommand("ah");
@@ -227,6 +262,7 @@ public final class AuctionSlots {
 			} else if (++tries < 3) {
 				checkAt = now + 4_000;
 			}
+			recheckAt = now + RECHECK_MS;
 			lateMenuUntil = now + 8_000;
 			reset();
 			return;
@@ -268,6 +304,19 @@ public final class AuctionSlots {
 			case READ -> {
 				// A short pause so every slot of the page has arrived.
 				if (now < phaseUntil - 200) return;
+				int expired = collectable(player, menu);
+				if (expired >= 0) {
+					ItemStack s = menu.getSlot(expired).getItem();
+					collecting = realName(s);
+					collectingCount = s.getCount();
+					pageSignature = signature(menu);
+					if (InventoryActions.leftClick(mc, menu.containerId, expired)) {
+						phase = Phase.COLLECT;
+						phaseUntil = now + 3_000;
+						return;
+					}
+					collectFailed = true;
+				}
 				if (!seenPages.add(signature(menu))) {
 					// Back on a page already counted (the arrow wraps around): done.
 					finish();
@@ -292,8 +341,53 @@ public final class AuctionSlots {
 				phase = Phase.NEXT_PAGE;
 				phaseUntil = now + 2_500;
 			}
+			case COLLECT -> {
+				boolean changed = open && !signature(menu).equals(pageSignature);
+				if (changed && title().contains("your items")) {
+					collected.add(label(collecting, collectingCount));
+					relists.merge(collecting.toLowerCase(Locale.ROOT), 1, Integer::sum);
+					phase = Phase.READ;
+					phaseUntil = now + 600;
+				} else if (now > phaseUntil - 200) {
+					// Nothing happened, or Donut left the menu: don't try again in this check.
+					collectFailed = true;
+					if (open && title().contains("your items")) {
+						phase = Phase.READ;
+						phaseUntil = now + 200;
+					} else {
+						recheckAt = now + RECHECK_MS;
+						if (++tries < 3) checkAt = now + 4_000;
+						reset();
+					}
+				}
+			}
 			default -> { }
 		}
+	}
+
+	/** The next expired listing Auto Auction may take back to list again, or -1. */
+	private int collectable(LocalPlayer player, AbstractContainerMenu menu) {
+		AutoDonutConfig cfg = AutoDonutConfig.get();
+		if (!cfg.relistExpired || collectFailed || player.getInventory().getFreeSlot() < 0) return -1;
+		int n = listingSlots(menu);
+		for (int i = 0; i < n; i++) {
+			ItemStack s = menu.getSlot(i).getItem();
+			if (s.isEmpty() || ItemIndex.idOf(s.getItem()).endsWith("stained_glass_pane") || !notSold(s)) continue;
+			if (relists.getOrDefault(realName(s).toLowerCase(Locale.ROOT), 0) >= cfg.relistLimit) continue;
+			String id = ItemIndex.idOf(s.getItem());
+			if (cfg.rules.stream().anyMatch(r -> r.enabled && r.isComplete() && r.itemMatches(id, ItemIndex.tagsOf(s)))) return i;
+		}
+		return -1;
+	}
+
+	/** Donut renames an unsold listing to "Your item was not sold": then the item's own name. */
+	private static String realName(ItemStack s) {
+		String name = s.getHoverName().getString();
+		return name.toLowerCase(Locale.ROOT).contains("not sold") ? s.getItem().getName(s).getString() : name;
+	}
+
+	private static String label(String name, int count) {
+		return name + (count > 1 ? " x" + count : "");
 	}
 
 	private int pageLocked;
@@ -312,10 +406,7 @@ public final class AuctionSlots {
 			else {
 				pageUsed++;
 				if (notSold(s)) {
-					// Donut renames an unsold listing to "Your item was not sold": use the item's own name.
-					String name = s.getHoverName().getString();
-					if (name.toLowerCase(Locale.ROOT).contains("not sold")) name = s.getItem().getName(s).getString();
-					unsold.add(name + (s.getCount() > 1 ? " x" + s.getCount() : ""));
+					unsold.add(label(realName(s), s.getCount()));
 				}
 			}
 		}
@@ -346,7 +437,15 @@ public final class AuctionSlots {
 		max = countMax;
 		fullReported = false;
 		LocalPlayer player = Minecraft.getInstance().player;
-		if (player != null && !unsold.isEmpty()) {
+		recheckAt = System.currentTimeMillis() + RECHECK_MS;
+		if (player != null && !collected.isEmpty()) {
+			AutoAuctionController.notifyPlayer(player, "Collected to list again:\n- " + String.join("\n- ", collected));
+		}
+		// The half-hourly look only speaks up when something changed.
+		String now = String.join("\n", unsold);
+		boolean news = !now.equals(lastUnsold);
+		lastUnsold = now;
+		if (player != null && !unsold.isEmpty() && news) {
 			boolean one = unsold.size() == 1;
 			AutoAuctionController.notifyPlayer(player, (one ? "Your item was not sold:" : "Your items were not sold:")
 					+ "\n- " + String.join("\n- ", unsold)
@@ -365,7 +464,7 @@ public final class AuctionSlots {
 		return phantom == null ? "" : phantom.getTitle().getString().toLowerCase(Locale.ROOT);
 	}
 
-	private static int findSlot(AbstractContainerMenu menu, String nameContains) {
+	static int findSlot(AbstractContainerMenu menu, String nameContains) {
 		int container = menu.slots.size() - 36;
 		for (int i = 0; i < container; i++) {
 			ItemStack s = menu.getSlot(i).getItem();
@@ -374,7 +473,7 @@ public final class AuctionSlots {
 		return -1;
 	}
 
-	private static String signature(AbstractContainerMenu menu) {
+	static String signature(AbstractContainerMenu menu) {
 		StringBuilder b = new StringBuilder();
 		int container = Math.max(0, menu.slots.size() - 36);
 		for (int i = 0; i < container; i++) {

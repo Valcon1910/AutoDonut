@@ -129,7 +129,9 @@ public class AutoDonutScreen extends Screen {
 	/** Auto Buy item open in the buy editor. */
 	private BuyRule buyEditing;
 	/** Rule grids on the current page (null elsewhere), for right-click menus. */
-	private RuleGrid<AuctionRule> auctionGrid;
+	private com.autodonut.client.ui.widget.AuctionDesk auctionGrid;
+	/** Auto Auction page: 0 = items, 1 = options. */
+	private int auctionTab;
 	private RuleGrid<BuyRule> buyGrid;
 	/** Right-click menu of a rule card: its entries (null = closed), position and animations. */
 	private record MenuEntry(String label, boolean danger, Runnable action) { }
@@ -137,7 +139,7 @@ public class AutoDonutScreen extends Screen {
 	private int menuX, menuY;
 	private int menuHover = -1;
 	private final Anim menuOpen = new Anim(0, 18);
-	private final Anim[] menuRowHover = {new Anim(0, 18), new Anim(0, 18), new Anim(0, 18)};
+	private final Anim[] menuRowHover = {new Anim(0, 18), new Anim(0, 18), new Anim(0, 18), new Anim(0, 18), new Anim(0, 18)};
 	private static final int MENU_ROW_H = 16;
 	/** Height of the open editor's content (before the chip list grows), for scrolling. */
 	private int editorContentH = 148;
@@ -397,13 +399,22 @@ public class AutoDonutScreen extends Screen {
 				master.bounds(x + w - ToggleSwitch.WIDTH - 8, top + 8, ToggleSwitch.WIDTH, ToggleSwitch.HEIGHT);
 				widgets.add(master);
 
-				RuleGrid<AuctionRule> grid = new RuleGrid<>(cfg.rules, RuleGrid.AUCTION, this::editRule, this::addRule, rule -> {
+				Segmented tabs = new Segmented(new String[]{"Items", "Options"}, () -> auctionTab, i -> {
+					if (auctionTab != i) rebuildPending = true;
+					auctionTab = i;
+				});
+				tabs.bounds(x + w - ToggleSwitch.WIDTH - 8 - 104, top + 5, 96, 16);
+				widgets.add(tabs);
+				if (auctionTab == 1) {
+					buildAuctionOptions(x, w, top + 50);
+					return;
+				}
+				auctionGrid = new com.autodonut.client.ui.widget.AuctionDesk(cfg.rules, this::editRule, this::addRule, rule -> {
 					cfg.onRuleToggled(rule);
 					AutoDonutConfig.save();
-				}).locked(this::runLocked);
-				grid.bounds(x, top + 50, w, py + ph - 8 - (top + 50));
-				widgets.add(grid);
-				auctionGrid = grid;
+				}, this::runLocked);
+				auctionGrid.bounds(x, top + 50, w, py + ph - 8 - (top + 50));
+				widgets.add(auctionGrid);
 			}
 			case AUTOBUY -> {
 				ToggleSwitch master = new ToggleSwitch(() -> cfg.autoBuyEnabled && !runLocked() && cfg.hasBuyItems(), v -> {
@@ -598,6 +609,23 @@ public class AutoDonutScreen extends Screen {
 		});
 	}
 
+	private void buildAuctionOptions(int x, int w, int y) {
+		List<SettingRow> rows = List.of(
+				new SettingRow("Merge part stacks", "Join small stacks until they reach the amount to sell",
+						toggle(() -> cfg.mergeStacks, v -> cfg.mergeStacks = v), ToggleSwitch.WIDTH),
+				new SettingRow("Relist expired items", "Collect unsold listings and list them again",
+						toggle(() -> cfg.relistExpired, v -> cfg.relistExpired = v), ToggleSwitch.WIDTH)
+						.info("When you join, and every 30 minutes while you stand still, AutoDonut looks at Your Items. "
+								+ "Expired listings of items on this page are collected and sold again by their price rule."),
+				new SettingRow("Relist at most", "Then the item stays in Your Items for you",
+						new Slider(1, 10, () -> cfg.relistLimit, v -> cfg.relistLimit = v, v -> v == 1 ? "Once" : v + " times"), 110));
+		for (SettingRow row : rows) {
+			row.bounds(x, y, w, SAFETY_ROW_H);
+			widgets.add(row);
+			y += SAFETY_ROW_H + SAFETY_GAP;
+		}
+	}
+
 	private void buildEditor(int x, int w, int top) {
 		AuctionRule rule = editing;
 		if (rule == null) return;
@@ -609,17 +637,37 @@ public class AutoDonutScreen extends Screen {
 		widgets.add(searchField);
 		editorMoving.clear();
 		editorMoving.put(searchField, top + 9);
-		editorContentH = 148;
+		editorContentH = 183;
 		fadeInWidget = null;
 		limitRowWidget = null;
 		limitRowBase = Integer.MAX_VALUE;
 		limitCollapse = 0;
 
 		int half = (w - 6) / 2;
+		com.autodonut.client.config.PriceMode[] sources = com.autodonut.client.config.PriceMode.values();
+		boolean market = rule.priceMode != com.autodonut.client.config.PriceMode.FIXED;
+		Segmented source = new Segmented(new String[]{sources[0].label(), sources[1].label(), sources[2].label()}, () -> rule.priceMode.ordinal(), i -> {
+			if (rule.priceMode != sources[i]) {
+				rule.priceMode = sources[i];
+				rebuildPending = true;
+			}
+		}).tooltips("Always the price you type.", "The lowest price on /ah right now, compared per item. Your own listings and prices far below the rest are left out.",
+				"The middle price of the five cheapest listings on /ah. Steadier than following the lowest one.");
+		source.bounds(x, top + 62, market ? half : w, 18);
+		widgets.add(source);
+		editorMoving.put(source, top + 62);
+		if (market) {
+			Slider undercut = new Slider(0, 40, () -> rule.undercutTenths / 5, v -> rule.undercutTenths = v * 5,
+					v -> v == 0 ? "Match" : "-" + v / 2 + (v % 2 == 1 ? ".5" : "") + "%");
+			undercut.bounds(x + half + 6, top + 62 + (18 - undercut.h) / 2, w - half - 6, undercut.h);
+			widgets.add(undercut);
+			editorMoving.put(undercut, undercut.y);
+		}
+
 		TextField price = new TextField("e.g. 1.5k or 250000", rule.priceText, 16, PriceFormat::isPriceChar, t -> rule.priceText = t).prefix("$ ");
-		price.bounds(x, top + 62, half, 18);
+		price.bounds(x, top + 97, half, 18);
 		widgets.add(price);
-		editorMoving.put(price, top + 62);
+		editorMoving.put(price, top + 97);
 
 		QuantityMode[] modes = QuantityMode.values();
 		String[] labels = new String[modes.length];
@@ -630,23 +678,23 @@ public class AutoDonutScreen extends Screen {
 				rebuildPending = true;
 			}
 		});
-		quantity.bounds(x + half + 6, top + 62, w - half - 6, 18);
+		quantity.bounds(x + half + 6, top + 97, w - half - 6, 18);
 		widgets.add(quantity);
-		editorMoving.put(quantity, top + 62);
+		editorMoving.put(quantity, top + 97);
 
 		if (rule.mode == QuantityMode.EXACTLY) {
 			TextField amount = new TextField("1 to 64", Integer.toString(rule.amount), 2, Character::isDigit, t -> {
 				if (t.isEmpty()) return;
 				rule.amount = Math.max(1, Math.min(64, Integer.parseInt(t)));
 			}).prefix("Amount  ");
-			amount.bounds(x, top + 88, w, 18);
+			amount.bounds(x, top + 123, w, 18);
 			widgets.add(amount);
-			editorMoving.put(amount, top + 88);
+			editorMoving.put(amount, top + 123);
 		} else {
 			RangeSlider range = new RangeSlider(1, 64, () -> rule.min, v -> rule.min = v, () -> rule.max, v -> rule.max = v);
-			range.bounds(x, top + 86, w, 26);
+			range.bounds(x, top + 121, w, 26);
 			widgets.add(range);
-			editorMoving.put(range, top + 86);
+			editorMoving.put(range, top + 121);
 		}
 
 		int by = Math.max(top + 156, py + ph - 26);
@@ -961,6 +1009,8 @@ public class AutoDonutScreen extends Screen {
 	private void openAuctionMenu(AuctionRule rule, double mx, double my) {
 		openContextMenu(List.of(
 				new MenuEntry("Open", false, () -> editRule(rule)),
+				new MenuEntry("Move up", false, () -> com.autodonut.client.ui.widget.AuctionDesk.move(cfg.rules, cfg.rules.indexOf(rule), -1)),
+				new MenuEntry("Move down", false, () -> com.autodonut.client.ui.widget.AuctionDesk.move(cfg.rules, cfg.rules.indexOf(rule), 1)),
 				new MenuEntry("Duplicate", false, () -> {
 					AuctionRule copy = rule.copy();
 					cfg.rules.add(cfg.rules.indexOf(rule) + 1, copy);
@@ -1254,8 +1304,10 @@ public class AutoDonutScreen extends Screen {
 		boolean editorClip = editorPage() && editItems() != null;
 		if (editorClip) {
 			layoutEditor();
-			ui.scissor(contentX() - 2, bodyTop() - 2, contentX() + contentW() + 2, editorButtonsY - 4);
 		}
+		drawPageHeader();
+		// Only the editor's body scrolls: the page title above it is never clipped.
+		if (editorClip) ui.scissor(contentX() - 2, bodyTop() - 2, contentX() + contentW() + 2, editorButtonsY - 4);
 		drawPageDecor();
 		if (editorClip) ui.endScissor();
 		float pageAlpha = ui.alpha;
@@ -1457,7 +1509,7 @@ public class AutoDonutScreen extends Screen {
 	}
 
 	/** Page header (accent bar, title, description, divider) plus static parts of each page. */
-	private void drawPageDecor() {
+	private void drawPageHeader() {
 		Theme t = ui.theme;
 		int x = contentX();
 		int w = contentW();
@@ -1475,7 +1527,7 @@ public class AutoDonutScreen extends Screen {
 		};
 		String subtitle = switch (page) {
 			case HOME -> "Your Donut SMP companion.";
-			case AUCTION -> cfg.donutNoConfirm ? "Pick items to sell. Matching stacks are listed on /ah automatically."
+			case AUCTION -> cfg.donutNoConfirm ? "Items sell from top to bottom: the first one with stock gets the next free slot."
 					: "Tip: turn on Auction Quick Sell in Donut's settings.";
 			case AUTOBUY -> "Pick items to buy. Listings within your budget are bought from /ah.";
 			case SAFETY -> "Pacing that keeps every action irregular and human.";
@@ -1492,7 +1544,12 @@ public class AutoDonutScreen extends Screen {
 		boolean tip = page == Page.AUCTION && !cfg.donutNoConfirm;
 		ui.text(ui.trim(subtitle, w - 8), x + 8, hy + 12, tip ? t.accent() : t.textMuted());
 		ui.fill(x, hy + 27, x + w, hy + 28, t.border());
+	}
 
+	private void drawPageDecor() {
+		Theme t = ui.theme;
+		int x = contentX();
+		int w = contentW();
 		int top = bodyTop();
 		switch (page) {
 			case AUCTION -> {
@@ -1505,7 +1562,8 @@ public class AutoDonutScreen extends Screen {
 				int tagColor = active ? t.success() : cfg.autoAuctionEnabled ? t.textMuted() : t.textMuted();
 				ui.text(tag, x + 14 + ui.width("Auto Auction"), top + 7, tagColor);
 				// Status plus this hour's listings (recounted every frame, so it updates live).
-				String hourText = auction.listedLastHour() + " this hour";
+				var slots = com.autodonut.client.auction.AuctionSlots.get();
+				String hourText = (slots.known() ? slots.used() + " of " + slots.max() + " slots  -  " : "") + auction.listedLastHour() + " this hour";
 				ui.text(ui.trim(auction.status() + "  -  " + hourText, w - 50), x + 8, top + 21, t.textMuted());
 			}
 			case AUTOBUY -> {
@@ -1527,13 +1585,17 @@ public class AutoDonutScreen extends Screen {
 				int s0 = -editScroll;
 				ui.text("Items", x, top + s0, t.textMuted());
 				drawChips(rule.items, x, top + 30 + s0, w);
-				ui.text("Price", x, top + 53 + editExtra + s0, t.textMuted());
-				ui.text("Quantity", x + (w - 6) / 2 + 6, top + 53 + editExtra + s0, t.textMuted());
+				boolean market = rule.priceMode != com.autodonut.client.config.PriceMode.FIXED;
+				int col2 = x + (w - 6) / 2 + 6;
+				ui.text("Price from", x, top + 53 + editExtra + s0, t.textMuted());
+				if (market) ui.text("Below the market", col2, top + 53 + editExtra + s0, t.textMuted());
+				ui.text(market ? "Never below" : "Price", x, top + 88 + editExtra + s0, t.textMuted());
+				ui.text("Quantity", col2, top + 88 + editExtra + s0, t.textMuted());
 
 				ItemIndex.Entry entry = rule.hasItems() ? ItemIndex.entryFor(rule.items.get(0)) : null;
 				customRow.set(rule.mode == QuantityMode.CUSTOM ? 1 : 0);
 				float cr = Anim.easeInOut(customRow.update(ui.dt));
-				drawPreview(rule, entry, x, top + 114 + Math.round(cr * 8) + editExtra - editScroll, w);
+				drawPreview(rule, entry, x, top + 149 + Math.round(cr * 8) + editExtra - editScroll, w);
 			}
 			case UPDATING -> drawUpdating(x, top, w);
 			case CHANGELOG -> drawChangelog(x, top, w);
@@ -1966,12 +2028,14 @@ public class AutoDonutScreen extends Screen {
 			line1 = "Search for an item above";
 			line2 = "Then set the price and stack size";
 		} else if (rule.price() <= 0) {
-			line1 = "Enter a price, e.g. 500, 1.5k or 2m";
+			line1 = rule.priceMode != com.autodonut.client.config.PriceMode.FIXED ? "Enter the lowest price you accept, e.g. 1.5k" : "Enter a price, e.g. 500, 1.5k or 2m";
 			line2 = "Sells " + names + " stacks of " + rule.quantityText().toLowerCase();
 		} else {
 			line1 = "Sells " + names + " stacks of " + rule.quantityText().toLowerCase();
 			int example = rule.mode == QuantityMode.EXACTLY ? rule.amount : rule.max;
-			line2 = rule.pricePerItem
+			line2 = rule.priceMode != com.autodonut.client.config.PriceMode.FIXED
+					? rule.priceRuleText() + ", but never under $" + PriceFormat.format(rule.price()) + " for " + example
+					: rule.pricePerItem
 					? "A stack of " + example + " lists for $" + PriceFormat.format(rule.totalPrice(example)) + " ($" + PriceFormat.format(rule.price()) + " each)"
 					: "Every matching stack lists for $" + PriceFormat.format(rule.price());
 		}

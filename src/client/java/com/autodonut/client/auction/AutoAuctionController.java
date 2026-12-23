@@ -187,6 +187,7 @@ public final class AutoAuctionController {
 	private long holdUntil;
 	private String listedItemId = "";
 	private int listedCount;
+	private long listedPrice;
 	private int listedThisSession;
 	private String status = "Disabled";
 	/** Confirmation menu currently being handled; hidden from view when confirming in the background. */
@@ -384,6 +385,7 @@ public final class AutoAuctionController {
 	 * background hand handling and auto-confirm as Auto Auction.
 	 */
 	public void quickList(int inventorySlot, ItemStack stack, long totalPrice) {
+		MarketWatch.get().stop(true);
 		reset();
 		AuctionRule r = new AuctionRule();
 		r.items.add(ItemIndex.idOf(stack.getItem()));
@@ -462,6 +464,7 @@ public final class AutoAuctionController {
 		nextAllowedAt = 0;
 		failures.clear();
 		rulePausedUntil.clear();
+		notes.clear();
 	}
 
 	public void tick(Minecraft mc) {
@@ -614,54 +617,142 @@ public final class AutoAuctionController {
 			status = "Ready, waiting for Auto Buy";
 			return;
 		}
-		int scanEnd = cfg.inventoryItems == 1 ? 9 : 36;
-		// First choice: a stack that already matches a rule.
-		for (int i = 0; i < scanEnd; i++) {
-			ItemStack stack = inv.getItem(i);
-			if (stack.isEmpty()) continue;
-			AuctionRule match = findRule(cfg, stack, now);
-			if (match != null) {
-				rule = match;
-				slot = i;
+		if (MarketWatch.get().busy()) {
+			status = MarketWatch.get().status();
+			return;
+		}
+		Job job = nextJob(inv, cfg, now);
+		if (job == null) {
+			String checking = MarketWatch.get().status();
+			status = checking.isEmpty() ? "Watching inventory" : checking;
+			return;
+		}
+		String name = inv.getItem(job.slot()).getHoverName().getString();
+		switch (job.kind()) {
+			case LIST -> {
+				rule = job.rule();
+				slot = job.slot();
 				setPhase(Phase.REACTING);
 				phaseUntil = now + Math.round(humanizer.reaction(cfg.maxReactionSeconds) * cfg.speedFactor());
-				status = "Found " + stack.getHoverName().getString();
-				return;
+				status = "Found " + name;
 			}
-		}
-		// Otherwise: a stack that is too big; split the wanted amount off it.
-		int empty = emptySlot(inv, cfg);
-		if (empty >= 0 && player.containerMenu == player.inventoryMenu) {
-			for (int i = 0; i < scanEnd; i++) {
-				ItemStack stack = inv.getItem(i);
-				if (stack.isEmpty()) continue;
-				for (AuctionRule r : cfg.rules) {
-					Long until = rulePausedUntil.get(r);
-					if (until != null && now < until) continue;
-					int want = r.splitAmount(ItemIndex.idOf(stack.getItem()), ItemIndex.tagsOf(stack), stack.getCount());
-					if (want > 0) {
-						startSplit(r, i, empty, want, stack.getCount(), now);
-						status = "Splitting " + want + " " + stack.getHoverName().getString();
-						return;
-					}
+			case SPLIT -> {
+				startSplit(job.rule(), job.slot(), job.other(), job.amount(), inv.getItem(job.slot()).getCount(), now);
+				status = "Splitting " + job.amount() + " " + name;
+			}
+			case MERGE -> {
+				if (++merges > MAX_MERGES) {
+					// The server keeps undoing it: leave this item alone for a while.
+					merges = 0;
+					rulePausedUntil.put(job.rule(), now + FAILURE_PAUSE_MS);
+					note(job.rule(), "Merging paused", "The server kept undoing it", 2);
+					return;
 				}
+				startMerge(job.rule(), inv, job.slot(), job.other(), now);
+				status = "Merging stacks of " + name;
+				note(job.rule(), "Merging stacks", "", 1);
 			}
 		}
-		status = "Watching inventory";
 	}
 
-	/** Whether any stack still matches a rule, or could be split to match one. */
-	private boolean hasMoreToList(Inventory inv, AutoDonutConfig cfg, long now) {
-		for (int i = 0; i < 36; i++) {
-			ItemStack stack = inv.getItem(i);
-			if (stack.isEmpty()) continue;
-			String id = ItemIndex.idOf(stack.getItem());
-			if (findRule(cfg, stack, now) != null) return true;
-			for (AuctionRule r : cfg.rules) {
-				if (r.splitAmount(id, ItemIndex.tagsOf(stack), stack.getCount()) > 0) return true;
+	private enum JobKind { LIST, SPLIT, MERGE }
+
+	/** The next thing to do: list {@code slot}, split {@code amount} off it, or merge {@code other} into it. */
+	private record Job(JobKind kind, AuctionRule rule, int slot, int other, int amount) { }
+
+	private static final int MAX_MERGES = 40;
+	private int merges;
+
+	/** What the auction desk shows for an item. Tone: 0 = plain, 1 = working, 2 = held back, 3 = listed. */
+	public record Note(String text, String detail, int tone) { }
+
+	private final Map<AuctionRule, Note> notes = new IdentityHashMap<>();
+
+	public Note note(AuctionRule r) {
+		return notes.get(r);
+	}
+
+	private void note(AuctionRule r, String text, String detail, int tone) {
+		notes.put(r, new Note(text, detail, tone));
+	}
+
+	/** Goes through the items in the order of the list, so the top one gets the next free slot. */
+	private Job nextJob(Inventory inv, AutoDonutConfig cfg, long now) {
+		int scanEnd = cfg.inventoryItems == 1 ? 9 : 36;
+		int empty = emptySlot(inv, cfg);
+		boolean canClick = Minecraft.getInstance().player.containerMenu == Minecraft.getInstance().player.inventoryMenu;
+		for (AuctionRule r : cfg.rules) {
+			if (!r.enabled || !r.isComplete()) continue;
+			Long until = rulePausedUntil.get(r);
+			if (until != null && now < until) continue;
+			for (int i = 0; i < scanEnd; i++) {
+				ItemStack s = inv.getItem(i);
+				if (!s.isEmpty() && r.matches(ItemIndex.idOf(s.getItem()), ItemIndex.tagsOf(s), s.getCount()) && priceFor(r, s, s.getCount()) > 0) {
+					return new Job(JobKind.LIST, r, i, -1, 0);
+				}
 			}
+			if (!canClick) continue;
+			for (int i = 0; empty >= 0 && i < scanEnd; i++) {
+				ItemStack s = inv.getItem(i);
+				if (s.isEmpty()) continue;
+				int want = r.splitAmount(ItemIndex.idOf(s.getItem()), ItemIndex.tagsOf(s), s.getCount());
+				if (want > 0 && priceFor(r, s, want) > 0) return new Job(JobKind.SPLIT, r, i, empty, want);
+			}
+			Job merge = cfg.mergeStacks ? mergeJob(inv, r, scanEnd) : null;
+			if (merge != null) return merge;
 		}
-		return false;
+		return null;
+	}
+
+	/** Part stacks that together reach the amount to sell: the two largest are joined first. */
+	private Job mergeJob(Inventory inv, AuctionRule r, int scanEnd) {
+		int need = r.leastAmount();
+		for (int i = 0; i < scanEnd; i++) {
+			ItemStack a = inv.getItem(i);
+			if (a.isEmpty() || a.getCount() >= need || need > a.getMaxStackSize()
+					|| !r.itemMatches(ItemIndex.idOf(a.getItem()), ItemIndex.tagsOf(a))) continue;
+			int total = 0;
+			int first = -1;
+			int second = -1;
+			for (int j = 0; j < scanEnd; j++) {
+				ItemStack b = inv.getItem(j);
+				if (!ItemStack.isSameItemSameComponents(a, b) || b.getCount() >= need) continue;
+				total += b.getCount();
+				if (first < 0 || b.getCount() > inv.getItem(first).getCount()) {
+					second = first;
+					first = j;
+				} else if (second < 0 || b.getCount() > inv.getItem(second).getCount()) {
+					second = j;
+				}
+			}
+			if (total >= need && second >= 0 && priceFor(r, a, need) > 0) return new Job(JobKind.MERGE, r, first, second, 0);
+		}
+		return null;
+	}
+
+	/** The total to list {@code count} of this item for, or -1 while it shouldn't be listed (yet). */
+	private long priceFor(AuctionRule r, ItemStack stack, int count) {
+		if (r == quickRule || r.priceMode == com.autodonut.client.config.PriceMode.FIXED) return r.totalPrice(count);
+		MarketPrices.Quote q = MarketWatch.get().quote(stack);
+		if (q == null) {
+			note(r, "Checking the price", "", 1);
+			return -1;
+		}
+		long total = MarketPrices.total(r.priceMode, r.undercutTenths, q, count);
+		if (total < 0) {
+			note(r, "Held back", "Nobody else sells it", 2);
+			return -1;
+		}
+		if (total < r.floorFor(count)) {
+			note(r, "Held back", "Market: $" + com.autodonut.client.config.PriceFormat.format(total), 2);
+			return -1;
+		}
+		return total;
+	}
+
+	/** Whether there is anything left to list, split or merge right now. */
+	private boolean hasMoreToList(Inventory inv, AutoDonutConfig cfg, long now) {
+		return nextJob(inv, cfg, now) != null;
 	}
 
 	/** True when the total count of items matching any rule went up since the last check. */
@@ -734,6 +825,21 @@ public final class AutoAuctionController {
 			for (int i = 0; i < amount; i++) splitClicks.add(new int[]{dst, 1});
 			splitClicks.add(new int[]{src, 0});
 		}
+		setPhase(Phase.SPLITTING);
+		phaseUntil = now + Math.round(humanizer.reaction(AutoDonutConfig.get().maxReactionSeconds) * AutoDonutConfig.get().speedFactor());
+	}
+
+	/** Joins two part stacks: pick one up, put it on the other, put back what didn't fit. */
+	private void startMerge(AuctionRule r, Inventory inv, int into, int from, long now) {
+		int sum = inv.getItem(into).getCount() + inv.getItem(from).getCount();
+		int most = inv.getItem(into).getMaxStackSize();
+		rule = r;
+		splitTarget = into;
+		splitAmount = Math.min(sum, most);
+		splitClicks.clear();
+		splitClicks.add(new int[]{menuSlot(from), 0});
+		splitClicks.add(new int[]{menuSlot(into), 0});
+		if (sum > most) splitClicks.add(new int[]{menuSlot(from), 0});
 		setPhase(Phase.SPLITTING);
 		phaseUntil = now + Math.round(humanizer.reaction(AutoDonutConfig.get().maxReactionSeconds) * AutoDonutConfig.get().speedFactor());
 	}
@@ -1023,7 +1129,13 @@ public final class AutoAuctionController {
 			return;
 		}
 		held = sourceStack(player).copy();
-		long total = rule.totalPrice(held.getCount());
+		long total = priceFor(rule, held, held.getCount());
+		if (total <= 0) {
+			// The market price ran out while the item was being prepared: check it again first.
+			reset();
+			return;
+		}
+		listedPrice = total;
 		String command = cfg.sellCommand.replace("{price}", Long.toString(total)).trim();
 		if (command.startsWith("/")) command = command.substring(1);
 
@@ -1318,6 +1430,10 @@ public final class AutoAuctionController {
 			recentListings.addLast(now);
 			listedThisSession++;
 			AuctionSlots.get().onListed();
+			merges = 0;
+			if (rule != null && rule != quickRule) {
+				note(rule, "Listed", listedCount + " for $" + com.autodonut.client.config.PriceFormat.format(listedPrice), 3);
+			}
 		}
 
 		boolean more = !unchanged && hasMoreToList(inv, cfg, now);
@@ -1420,18 +1536,6 @@ public final class AutoAuctionController {
 			if (lower.contains(w)) return true;
 		}
 		return false;
-	}
-
-	private AuctionRule findRule(AutoDonutConfig cfg, ItemStack stack, long now) {
-		String itemId = ItemIndex.idOf(stack.getItem());
-		java.util.Set<String> tags = ItemIndex.tagsOf(stack);
-		int count = stack.getCount();
-		for (AuctionRule r : cfg.rules) {
-			Long until = rulePausedUntil.get(r);
-			if (until != null && now < until) continue;
-			if (r.matches(itemId, tags, count)) return r;
-		}
-		return null;
 	}
 
 	private boolean stillMatches(ItemStack stack) {

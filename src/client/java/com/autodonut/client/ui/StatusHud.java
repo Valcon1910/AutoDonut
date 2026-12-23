@@ -37,7 +37,7 @@ public final class StatusHud {
 
 	private static boolean menuShowing() {
 		net.minecraft.client.gui.screens.Screen open = Minecraft.getInstance().gui.screen();
-		return open != null && !AutoAuctionController.get().isHidden(open) && !AutoBuyController.get().isHidden(open)
+		return open != null && !com.autodonut.client.auction.MarketWatch.get().isHidden(open) && !AutoAuctionController.get().isHidden(open) && !AutoBuyController.get().isHidden(open)
 				&& !com.autodonut.client.auction.AuctionSlots.get().isHidden(open);
 	}
 

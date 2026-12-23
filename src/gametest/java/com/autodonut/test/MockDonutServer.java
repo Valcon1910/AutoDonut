@@ -35,9 +35,89 @@ public final class MockDonutServer implements ModInitializer {
 	public static volatile long lastBoughtPrice;
 	public static volatile int listingClicks;
 
+	/** Every sale as "item xcount $price", in order. */
+	public static final java.util.List<String> SOLD = new java.util.concurrent.CopyOnWriteArrayList<>();
+	/** Expired listing waiting in Your Items. */
+	public static volatile boolean expiredWaiting;
+
+	private static ItemStack named(net.minecraft.world.item.Item item, String name) {
+		ItemStack s = new ItemStack(item);
+		s.set(DataComponents.CUSTOM_NAME, Component.literal(name));
+		return s;
+	}
+
+	private interface Click {
+		void on(ServerPlayer player, int slot, SimpleContainer box);
+	}
+
+	private static void menu(ServerPlayer player, String title, SimpleContainer box, Click click) {
+		player.openMenu(new SimpleMenuProvider((id, inv, p) -> new ChestMenu(MenuType.GENERIC_9x6, id, inv, box, 6) {
+			@Override
+			public void clicked(int slot, int button, ContainerInput input, Player who) {
+				if (slot >= 0 && slot < 54) click.on((ServerPlayer) who, slot, box);
+			}
+
+			@Override
+			public ItemStack quickMoveStack(Player who, int index) {
+				return ItemStack.EMPTY;
+			}
+		}, Component.literal(title)));
+	}
+
+	/** The /ah home menu with its "Your Items" chest: 1 expired emerald, 1 running listing, 3 slots in all. */
+	private static void openHome(ServerPlayer player) {
+		SimpleContainer home = new SimpleContainer(54);
+		home.setItem(49, named(Items.CHEST, "Your Items"));
+		menu(player, "Auction Home", home, (p, slot, box) -> {
+			if (slot != 49) return;
+			SimpleContainer yours = new SimpleContainer(54);
+			for (int i = 0; i < 45; i++) yours.setItem(i, named(i < 3 ? Items.STAINED_GLASS_PANE.gray() : Items.STAINED_GLASS_PANE.red(), " "));
+			yours.setItem(0, listing(Items.COAL, 50));
+			if (expiredWaiting) yours.setItem(1, named(Items.EMERALD, "Your item was not sold"));
+			menu(p, "Your Items", yours, (p2, s2, box2) -> {
+				if (s2 != 1 || !expiredWaiting) return;
+				expiredWaiting = false;
+				box2.setItem(1, named(Items.STAINED_GLASS_PANE.gray(), " "));
+				p2.getInventory().add(new ItemStack(Items.EMERALD));
+				p2.sendSystemMessage(Component.literal("You collected your item"));
+			});
+		});
+	}
+
+	private static ItemStack iron(String seller, int count, long price) {
+		ItemStack s = listing(Items.IRON_INGOT, price);
+		s.setCount(count);
+		s.set(DataComponents.LORE, new net.minecraft.world.item.component.ItemLore(java.util.List.of(
+				Component.literal("Price: $" + String.format("%,d", price)), Component.literal("Seller: " + seller))));
+		return s;
+	}
+
+	/** Iron at 100, 110 and 120 each, a bait at 5, the player's own at 10, and the lowest (90) on page two. */
+	private static void openMarket(ServerPlayer player) {
+		SimpleContainer box = new SimpleContainer(54);
+		box.setItem(0, iron("Bait", 1, 5));
+		box.setItem(1, iron(player.getGameProfile().name(), 64, 640));
+		box.setItem(2, iron("Anna", 64, 6400));
+		box.setItem(3, iron("Ben", 32, 3520));
+		box.setItem(4, iron("Cleo", 64, 7680));
+		box.setItem(5, listing(Items.GOLD_INGOT, 1));
+		box.setItem(53, named(Items.ARROW, "Next page"));
+		menu(player, "Auction (Page 1)", box, (p, slot, b) -> {
+			if (slot != 53) {
+				listingClicks++;
+				return;
+			}
+			b.clearContent();
+			b.setItem(0, iron("Dora", 64, 5760));
+		});
+	}
+
 	@Override
 	public void onInitialize() {
-		CommandRegistrationCallback.EVENT.register((dispatcher, ctx, env) -> dispatcher.register(Commands.literal("ah")
+		CommandRegistrationCallback.EVENT.register((dispatcher, ctx, env) -> dispatcher.register(Commands.literal("ah").executes(c -> {
+					openHome(c.getSource().getPlayerOrException());
+					return 1;
+				})
 				.then(Commands.literal("sell").then(Commands.argument("price", LongArgumentType.longArg(1)).executes(c -> {
 					sellCommands++;
 					ServerPlayer player = c.getSource().getPlayerOrException();
@@ -51,7 +131,8 @@ public final class MockDonutServer implements ModInitializer {
 					return 1;
 				})))
 				.then(Commands.argument("query", com.mojang.brigadier.arguments.StringArgumentType.greedyString()).executes(c -> {
-					openAuctionHouse(c.getSource().getPlayerOrException());
+					if (com.mojang.brigadier.arguments.StringArgumentType.getString(c, "query").startsWith("Iron")) openMarket(c.getSource().getPlayerOrException());
+					else openAuctionHouse(c.getSource().getPlayerOrException());
 					return 1;
 				}))
 				.then(Commands.literal("confirmsell").then(Commands.argument("price", LongArgumentType.longArg(1)).executes(c -> {
@@ -156,6 +237,7 @@ public final class MockDonutServer implements ModInitializer {
 		ItemStack held = who.getMainHandItem();
 		lastSoldItem = held.isEmpty() ? "empty" : BuiltInRegistries.ITEM.getKey(held.getItem()).toString();
 		lastSoldPrice = price;
+		SOLD.add(held.getItem() + " x" + held.getCount() + " $" + price);
 		String name = held.getHoverName().getString();
 		held.setCount(0);
 		who.sendSystemMessage(Component.literal("You listed " + name + " for $" + price + "!"));

@@ -29,6 +29,12 @@ public class AutoDonutConfig {
 	// Auto Auction
 	public boolean autoAuctionEnabled = false;
 	public List<AuctionRule> rules = new ArrayList<>();
+	/** Join part stacks of an item until they reach the amount to sell. */
+	public boolean mergeStacks = true;
+	/** Collect expired listings of Auto Auction items from Your Items, so they get listed again. */
+	public boolean relistExpired = true;
+	/** How often an item is relisted without selling before it's left in Your Items. */
+	public int relistLimit = 3;
 	/** Command sent to list the held item, without the leading slash. {price} is replaced with the total price. */
 	public String sellCommand = "ah sell {price}";
 
@@ -260,6 +266,7 @@ public class AutoDonutConfig {
 		minDelaySeconds = Math.clamp(minDelaySeconds, 1, 120);
 		maxDelaySeconds = Math.clamp(maxDelaySeconds, minDelaySeconds, 300);
 		itemGapTenths = Math.clamp(itemGapTenths, 0, 50);
+		relistLimit = Math.clamp(relistLimit, 1, 10);
 		maxReactionSeconds = Math.clamp(maxReactionSeconds, 1, 15);
 		maxListingsPerHour = Math.clamp(maxListingsPerHour, 1, 60);
 		detectionSpeed = Math.clamp(detectionSpeed, 0, 2);

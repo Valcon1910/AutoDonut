@@ -16,7 +16,7 @@ public abstract class ScreenMixin {
 	@Inject(method = "extractRenderStateWithTooltipAndSubtitles", at = @At("HEAD"), cancellable = true, require = 0)
 	private void autodonut$hideConfirmMenu(CallbackInfo ci) {
 		Screen self = (Screen) (Object) this;
-		if (com.autodonut.client.auction.AuctionSlots.get().isHidden(self) || AutoAuctionController.get().isHidden(self) || AutoBuyController.get().isHidden(self)) ci.cancel();
+		if (com.autodonut.client.auction.MarketWatch.get().isHidden(self) || com.autodonut.client.auction.AuctionSlots.get().isHidden(self) || AutoAuctionController.get().isHidden(self) || AutoBuyController.get().isHidden(self)) ci.cancel();
 	}
 
 	/** The status badge goes on top of the menu, where its blur can't wash it out. */

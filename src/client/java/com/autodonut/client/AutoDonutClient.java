@@ -135,6 +135,7 @@ public class AutoDonutClient implements ClientModInitializer {
 			BootOverlay.onDisconnect();
 			AutoAuctionController.get().onDisconnect();
 			com.autodonut.client.auction.AuctionSlots.get().onDisconnect();
+			com.autodonut.client.auction.MarketWatch.get().onDisconnect();
 			AutoBuyController.get().onDisconnect();
 		});
 		HudElementRegistry.addLast(id("status"), StatusHud::extract);
@@ -180,6 +181,7 @@ public class AutoDonutClient implements ClientModInitializer {
 			ServerContext.onNotInWorld();
 		}
 		com.autodonut.client.auction.AuctionSlots.get().tick(client);
+		com.autodonut.client.auction.MarketWatch.get().tick(client);
 		AutoAuctionController.get().tick(client);
 		AutoBuyController.get().tick(client);
 		BootSequence.tick(client);

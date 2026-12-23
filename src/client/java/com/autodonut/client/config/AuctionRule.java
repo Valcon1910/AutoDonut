@@ -14,7 +14,11 @@ public class AuctionRule {
 	public List<String> items = new ArrayList<>();
 	/** Single item from older configs; moved into {@link #items} on load. */
 	public String itemId = "";
+	/** The price of the listed stack; with a market {@link #priceMode} the lowest it may go. */
 	public String priceText = "";
+	public PriceMode priceMode = PriceMode.FIXED;
+	/** Taken off the market price, in tenths of a percent (10 = 1%). */
+	public int undercutTenths = 10;
 	public boolean pricePerItem = false;
 	public QuantityMode mode = QuantityMode.EXACTLY;
 	/** Used by {@link QuantityMode#EXACTLY}. */
@@ -30,6 +34,8 @@ public class AuctionRule {
 		c.items = new ArrayList<>(items);
 		c.itemId = itemId;
 		c.priceText = priceText;
+		c.priceMode = priceMode;
+		c.undercutTenths = undercutTenths;
 		c.pricePerItem = pricePerItem;
 		c.mode = mode;
 		c.amount = amount;
@@ -105,6 +111,29 @@ public class AuctionRule {
 		return pricePerItem ? p * count : p;
 	}
 
+	/** The largest amount this rule lists at once. */
+	public int fullAmount() {
+		return mode == QuantityMode.EXACTLY ? amount : max;
+	}
+
+	/** The smallest amount this rule lists at once. */
+	public int leastAmount() {
+		return mode == QuantityMode.EXACTLY ? amount : min;
+	}
+
+	/** The least a market-priced stack of {@code count} may cost: the typed price is for a full one. */
+	public long floorFor(int count) {
+		return (long) Math.ceil(price() * (double) count / fullAmount());
+	}
+
+	/** Short form of the price rule, e.g. "Lowest - 1%". */
+	public String priceRuleText() {
+		if (priceMode == PriceMode.FIXED) return "$" + PriceFormat.format(Math.max(0, price()));
+		if (undercutTenths == 0) return priceMode.label();
+		String pct = undercutTenths % 10 == 0 ? Integer.toString(undercutTenths / 10) : undercutTenths / 10 + "." + undercutTenths % 10;
+		return priceMode.label() + " - " + pct + "%";
+	}
+
 	/** Short human description of the quantity rule, e.g. "Exact 64" or "16 to 64". */
 	public String quantityText() {
 		return switch (mode) {
@@ -119,6 +148,8 @@ public class AuctionRule {
 		itemId = "";
 		items.removeIf(e -> e == null || e.isBlank());
 		if (priceText == null) priceText = "";
+		if (priceMode == null) priceMode = PriceMode.FIXED;
+		undercutTenths = Math.clamp(undercutTenths, 0, 200);
 		if (mode == null) mode = QuantityMode.EXACTLY;
 		// Prices are always for the whole listed stack.
 		pricePerItem = false;
