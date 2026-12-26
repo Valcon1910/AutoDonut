@@ -538,7 +538,15 @@ public class AutoDonutScreen extends Screen {
 		auto.bounds(x, top + 50 + SAFETY_ROW_H + SAFETY_GAP, w, SAFETY_ROW_H);
 		widgets.add(check);
 		widgets.add(auto);
-		changelogTop = top + 50 + 2 * (SAFETY_ROW_H + SAFETY_GAP) + 16;
+		SettingRow beta = new SettingRow("Beta updates", "Get every new build before it's released; it can have bugs",
+				toggle(() -> cfg.betaUpdates, v -> {
+					cfg.betaUpdates = v;
+					Updater.check();
+				}), ToggleSwitch.WIDTH).info("Offers the newest code from GitHub a few minutes after it is added. "
+						+ "Turn it off to stay on the build you have until the next release.");
+		beta.bounds(x, top + 50 + 2 * (SAFETY_ROW_H + SAFETY_GAP), w, SAFETY_ROW_H);
+		widgets.add(beta);
+		changelogTop = top + 50 + 3 * (SAFETY_ROW_H + SAFETY_GAP) + 16;
 	}
 
 	/** Wrapped changelog lines for the given releases, each under its own version heading. */

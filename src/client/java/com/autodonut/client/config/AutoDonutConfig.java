@@ -74,6 +74,8 @@ public class AutoDonutConfig {
 	/** Updating: look for new releases on start, and install them without asking. */
 	public boolean checkUpdates = true;
 	public boolean autoUpdate = false;
+	/** Also offer beta builds: the newest code on main, before it is released. */
+	public boolean betaUpdates = false;
 	/** Quick Sell: pressing R opens Donut's own sell screen for the held item. */
 	public boolean quickSellEnabled = true;
 	/** Safety lockdown: everything stays off until the player boots AutoDonut up again. */

@@ -389,7 +389,7 @@ public final class AutoAuctionClientTest implements FabricClientGameTest {
 			cfg.autoAuctionEnabled = true;
 			cfg.autoBuyEnabled = true;
 		});
-		String[] pages = { "HOME", "AUCTION", "AUTOBUY", "SAFETY", "HUD", "UI_STYLE" };
+		String[] pages = { "HOME", "AUCTION", "AUTOBUY", "SAFETY", "HUD", "UI_STYLE", "UPDATING" };
 		for (String name : pages) {
 			ctx.setScreen(() -> new com.autodonut.client.ui.AutoDonutScreen());
 			ctx.waitTicks(10);

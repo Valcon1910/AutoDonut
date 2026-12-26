@@ -32,10 +32,17 @@ public final class Updater {
 	private static final String FEED = "https://github.com/Valcon1910/AutoDonut/releases.atom";
 	private static final String RELEASES = "https://api.github.com/repos/Valcon1910/AutoDonut/releases?per_page=30";
 
+	/** The newest beta build (see .github/workflows/beta.yml). */
+	private static final String BETA = "https://raw.githubusercontent.com/Valcon1910/AutoDonut/beta-builds/";
+
 	public enum State { IDLE, CHECKING, UP_TO_DATE, AVAILABLE, DOWNLOADING, READY, FAILED }
 
 	/** One published version and its changelog. */
-	public record Release(String version, String changelog, String jarUrl, String date) { }
+	public record Release(String version, String changelog, String jarUrl, String date, String sha256) {
+		Release(String version, String changelog, String jarUrl, String date) {
+			this(version, changelog, jarUrl, date, "");
+		}
+	}
 
 	private static volatile State state = State.IDLE;
 	private static volatile String error = "";
@@ -86,7 +93,16 @@ public final class Updater {
 		state = State.CHECKING;
 		Thread t = new Thread(() -> {
 			try {
-				List<Release> found = fetch();
+				List<Release> found;
+				boolean beta;
+				do {
+					// Again when the beta switch was flipped meanwhile.
+					beta = AutoDonutConfig.get().betaUpdates;
+					found = fetch();
+					Release build = beta ? fetchBeta() : null;
+					// A release newer than the last beta replaces it.
+					if (build != null && (found.isEmpty() || compare(build.version(), found.get(0).version()) > 0)) found.add(0, build);
+				} while (beta != AutoDonutConfig.get().betaUpdates);
 				releases = found;
 				Release newest = null;
 				for (Release r : found) {
@@ -145,6 +161,34 @@ public final class Updater {
 		}
 		out.sort((a, b) -> compare(b.version(), a.version()));
 		return out;
+	}
+
+	/** The newest beta build, or null when there is none. */
+	private static Release fetchBeta() throws IOException, InterruptedException {
+		HttpRequest req = HttpRequest.newBuilder(URI.create(BETA + "beta.json"))
+				.header("User-Agent", "AutoDonut")
+				.timeout(Duration.ofSeconds(15))
+				.build();
+		HttpResponse<String> res = HTTP.send(req, HttpResponse.BodyHandlers.ofString());
+		if (res.statusCode() == 404) return null;
+		if (res.statusCode() != 200) throw new IOException("HTTP " + res.statusCode());
+		return parseBeta(res.body());
+	}
+
+	static Release parseBeta(String json) throws IOException {
+		JsonObject o = JsonParser.parseString(json).getAsJsonObject();
+		String version = str(o, "version");
+		String jar = str(o, "jar");
+		if (!version.matches("[0-9.]+-beta\\.[0-9]+") || !jar.equals("autodonut-" + version + ".jar")) throw new IOException("Unexpected beta.json");
+		return new Release(version, str(o, "notes").strip(), BETA + jar, str(o, "date"), str(o, "sha256"));
+	}
+
+	private static String sha256(Path file) throws IOException {
+		try {
+			return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)));
+		} catch (java.security.NoSuchAlgorithmException e) {
+			throw new IOException(e);
+		}
 	}
 
 	private static List<Release> fetchFeed() throws IOException, InterruptedException {
@@ -258,6 +302,7 @@ public final class Updater {
 					}
 				}
 				if (Files.size(pending) < 1024) throw new IOException("Download is empty");
+				if (!target.sha256().isEmpty() && !target.sha256().equalsIgnoreCase(sha256(pending))) throw new IOException("Download is damaged");
 				scheduleSwap(current, pending, mods.resolve("autodonut-" + target.version() + ".jar"));
 				progress = 1;
 				state = State.READY;
