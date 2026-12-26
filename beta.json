@@ -1,0 +1,8 @@
+{
+  "version": "1.1.3-beta.159",
+  "commit": "40dc07c469c361f59ee8bc55121c4eae6a5b73e6",
+  "date": "2026-12-26",
+  "jar": "autodonut-1.1.3-beta.159.jar",
+  "sha256": "21f4f67c20437c010afdcd93256d67e88bcec8ebed02799ce1cdaaf378e3aca4",
+  "notes": "- Add Flows: build your own automation from blocks\n- Fix a crash when leaving a server while a hidden auction menu is open\n- More space above the next update's notes\n- Beta updates: a switch that installs the newest build of main\n- Auction desk: market prices, selling order, stack merging and relisting\n"
+}
