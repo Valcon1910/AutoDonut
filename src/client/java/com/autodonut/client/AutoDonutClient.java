@@ -131,17 +131,16 @@ public class AutoDonutClient implements ClientModInitializer {
 		});
 		ClientReceiveMessageEvents.CHAT.register((message, signed, sender, params, time) -> Lockdown.onChatMessage(message));
 		ClientPlayConnectionEvents.DISCONNECT.register((listener, client) -> {
+			// This can run on the network thread, where closing a menu would open a screen off the
+			// game thread and crash the game: the clean-up waits for the next tick.
 			ServerContext.onDisconnect();
-			BootOverlay.onDisconnect();
-			AutoAuctionController.get().onDisconnect();
-			com.autodonut.client.auction.AuctionSlots.get().onDisconnect();
-			com.autodonut.client.auction.MarketWatch.get().onDisconnect();
-			AutoBuyController.get().onDisconnect();
+			disconnected = true;
 		});
 		HudElementRegistry.addLast(id("status"), StatusHud::extract);
 		HudElementRegistry.addLast(id("look"), com.autodonut.client.ui.LookHud::extract);
 		HudElementRegistry.addLast(id("boot"), BootOverlay::extract);
 		ClientPlayConnectionEvents.JOIN.register((listener, sender, client) -> {
+			cleanUpAfterDisconnect();
 			ServerContext.onJoin(client.getSingleplayerServer() != null);
 			com.autodonut.client.auction.ItemIndex.clearTags();
 			AutoAuctionController.get().onJoin();
@@ -152,10 +151,24 @@ public class AutoDonutClient implements ClientModInitializer {
 		});
 	}
 
+	/** Set when a connection ended, until the game thread has cleaned up after it. */
+	private static volatile boolean disconnected;
+
+	private static void cleanUpAfterDisconnect() {
+		if (!disconnected) return;
+		disconnected = false;
+		BootOverlay.onDisconnect();
+		AutoAuctionController.get().onDisconnect();
+		com.autodonut.client.auction.AuctionSlots.get().onDisconnect();
+		com.autodonut.client.auction.MarketWatch.get().onDisconnect();
+		AutoBuyController.get().onDisconnect();
+	}
+
 	/** Last tick a screen (chat, a menu...) was open; keys typed there must not fire once it closes. */
 	private long lastScreenAt;
 
 	private void onTick(Minecraft client) {
+		cleanUpAfterDisconnect();
 		long now = System.currentTimeMillis();
 		if (client.gui.screen() != null) lastScreenAt = now;
 		// A key typed in chat can reach the key mappings once chat closes (Enter sends and closes

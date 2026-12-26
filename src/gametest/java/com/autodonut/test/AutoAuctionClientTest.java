@@ -32,6 +32,7 @@ public final class AutoAuctionClientTest implements FabricClientGameTest {
 
 	@Override
 	public void runTest(ClientGameTestContext ctx) {
+		if (System.getenv("AUTODONUT_SHOTS") == null) disconnectTest(ctx);
 		try (TestSingleplayerContext world = ctx.worldBuilder().create()) {
 			world.getConnection().waitForChunksRender();
 			var server = world.getServer();
@@ -172,6 +173,49 @@ public final class AutoAuctionClientTest implements FabricClientGameTest {
 		cfg.rules.addAll(java.util.List.of(rules));
 		cfg.autoAuctionEnabled = true;
 		AutoAuctionController.get().skipWait();
+	}
+
+	/**
+	 * Losing the connection while a hidden auction menu is open. Fabric reports that on the network
+	 * thread; closing the menu there opened a screen off the game thread and could crash the game.
+	 */
+	private void disconnectTest(ClientGameTestContext ctx) {
+		var offThread = new java.util.concurrent.atomic.AtomicInteger();
+		var root = (org.apache.logging.log4j.core.Logger) org.apache.logging.log4j.LogManager.getRootLogger();
+		var watcher = new org.apache.logging.log4j.core.appender.AbstractAppender("autodonut-test", null, null, true,
+				org.apache.logging.log4j.core.config.Property.EMPTY_ARRAY) {
+			@Override
+			public void append(org.apache.logging.log4j.core.LogEvent event) {
+				String m = event.getMessage().getFormattedMessage();
+				if (m.contains("non-game thread") || m.contains("outside the render thread")) offThread.incrementAndGet();
+			}
+		};
+		watcher.start();
+		root.addAppender(watcher);
+		try {
+			try (TestSingleplayerContext world = ctx.worldBuilder().create()) {
+				world.getConnection().waitForChunksRender();
+				ctx.runOnClient(mc -> {
+					AutoDonutConfig cfg = AutoDonutConfig.get();
+					cfg.onlyOnDonut = false;
+					cfg.serverCheck = false;
+					cfg.rules.clear();
+					cfg.rules.add(rule("minecraft:emerald", "777", 1, com.autodonut.client.config.PriceMode.FIXED));
+					cfg.autoAuctionEnabled = true;
+					setHost("donutsmp.net");
+					com.autodonut.client.auction.AuctionSlots.get().onJoin();
+				});
+				ctx.waitFor(mc -> com.autodonut.client.auction.AuctionSlots.get().busy() && mc.player.containerMenu != mc.player.inventoryMenu, 20 * 30);
+			}
+			ctx.waitTicks(20);
+			boolean busy = com.autodonut.client.auction.AuctionSlots.get().busy();
+			System.out.println("[AutoDonutTest] disconnect with a hidden menu: off-thread screens=" + offThread.get() + " still busy=" + busy);
+			check(offThread.get() == 0, "a screen was opened off the game thread while disconnecting");
+			check(!busy, "the slot check kept running after disconnecting");
+		} finally {
+			root.removeAppender(watcher);
+			ctx.runOnClient(mc -> AutoDonutConfig.get().autoAuctionEnabled = false);
+		}
 	}
 
 	/** The auction desk: selling order, market price with merging, the price floor and relisting. */
