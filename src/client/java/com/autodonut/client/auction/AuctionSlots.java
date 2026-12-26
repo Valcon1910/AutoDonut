@@ -238,7 +238,8 @@ public final class AuctionSlots {
 			AutoDonutConfig cfg = AutoDonutConfig.get();
 			if (!cfg.autoAuctionEnabled || !ServerContext.isOnDonut()) return;
 			if (mc.gui.screen() != null || player.containerMenu != player.inventoryMenu
-					|| AutoAuctionController.get().busy() || AutoBuyController.get().busy() || MarketWatch.get().busy()) {
+					|| AutoAuctionController.get().busy() || AutoBuyController.get().busy() || MarketWatch.get().busy()
+					|| com.autodonut.client.flow.FlowRunner.get().busy()) {
 				checkAt = now + 1_000;
 				return;
 			}

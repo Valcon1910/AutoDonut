@@ -62,6 +62,11 @@ public final class InventoryActions {
 		return clickRaw(mc, containerId, slot, button, type);
 	}
 
+	/** Shift-click: moves the stack to the other side of the open container. */
+	public static boolean quickMove(Minecraft mc, int containerId, int slot) {
+		return clickRaw(mc, containerId, slot, 0, "QUICK_MOVE");
+	}
+
 	/** Normal click (button 0 = left, 1 = right) on a slot of the given container. */
 	public static boolean click(Minecraft mc, int containerId, int slot, int button) {
 		return clickRaw(mc, containerId, slot, button, "PICKUP");

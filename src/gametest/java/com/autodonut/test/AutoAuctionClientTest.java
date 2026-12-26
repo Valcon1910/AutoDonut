@@ -42,6 +42,15 @@ public final class AutoAuctionClientTest implements FabricClientGameTest {
 				return;
 			}
 			server.runCommand("clear @a");
+			if (System.getenv("AUTODONUT_FLOW") != null) {
+				ctx.runOnClient(mc -> {
+					AutoDonutConfig.get().onlyOnDonut = false;
+					AutoDonutConfig.get().serverCheck = false;
+				});
+				flowTests(ctx, server);
+				System.out.println("[AutoDonutTest] PASSED (flows only)");
+				return;
+			}
 			if (System.getenv("AUTODONUT_DESK") != null) {
 				ctx.runOnClient(mc -> {
 					AutoDonutConfig.get().onlyOnDonut = false;
@@ -111,6 +120,7 @@ public final class AutoAuctionClientTest implements FabricClientGameTest {
 			ctx.waitTicks(20);
 
 			deskTests(ctx, server);
+			flowTests(ctx, server);
 
 			// Auto Buy: cheapest diamond within budget, confirmed off screen (chest menu, then dialog).
 			ctx.runOnClient(mc -> {
@@ -286,6 +296,206 @@ public final class AutoAuctionClientTest implements FabricClientGameTest {
 		ctx.waitTicks(40);
 	}
 
+	private static double calc(String s) {
+		return com.autodonut.client.flow.Expr.eval(s, java.util.Map.of("price", 200.0));
+	}
+
+	/** Flows: chest and crafting table out of view, exact amounts, market price, both ways of an If, listing. */
+	private void flowTests(ClientGameTestContext ctx, net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext server) {
+		check(calc("price - 1%") == 198 && calc("2 + 3 * (4 - 1)") == 11 && calc("1.5k / 3") == 500 && calc("min(price, 50) * 10%") == 5
+				&& calc("-price + max(1, 2)") == -198, "flow maths is wrong");
+		for (String bad : new String[] { "", "1 +", "foo(2)", "(1", "1 / 0", "nope" }) {
+			try {
+				calc(bad);
+			} catch (IllegalArgumentException expected) {
+				continue;
+			}
+			check(false, "accepted broken maths: " + bad);
+		}
+		check(com.autodonut.client.auction.MarketPrices.total(com.autodonut.client.config.PriceMode.LOWEST, 800, new com.autodonut.client.auction.MarketPrices.Quote(100, 100, 1, 0), 10) == 200
+				&& com.autodonut.client.auction.MarketPrices.total(com.autodonut.client.config.PriceMode.LOWEST, -250, new com.autodonut.client.auction.MarketPrices.Quote(100, 100, 1, 0), 10) == 1250,
+				"80% below / 25% above the market is wrong");
+		for (int i = 0; i <= AuctionRule.marketStep(AuctionRule.MAX_ABOVE); i++) check(AuctionRule.marketStep(AuctionRule.marketTenths(i)) == i, "slider step " + i);
+
+		MockDonutServer.useDialog = false;
+		MockDonutServer.SOLD.clear();
+		ctx.runOnClient(mc -> AutoDonutConfig.get().autoAuctionEnabled = false);
+		server.runCommand("clear @a");
+		server.runCommand("recipe give @a *");
+		server.runCommand("execute at @p run fill ~-3 ~ ~-3 ~3 ~3 ~3 air");
+		server.runCommand("execute at @p run setblock ~2 ~ ~ chest");
+		server.runCommand("execute at @p run setblock ~ ~ ~2 crafting_table");
+		server.runCommand("execute at @p run item replace block ~2 ~ ~ container.0 with gold_ingot 20");
+		server.runCommand("execute at @p run item replace block ~2 ~ ~ container.1 with apple 5");
+		server.runCommand("execute at @p run item replace block ~2 ~ ~ container.2 with iron_ingot 64");
+		ctx.waitTicks(20);
+		String[] at = ctx.computeOnClient(mc -> {
+			var p = mc.player.blockPosition();
+			return new String[] { com.autodonut.client.flow.Spot.of(mc.level, p.east(2)).save(), com.autodonut.client.flow.Spot.of(mc.level, p.south(2)).save() };
+		});
+		System.out.println("[AutoDonutTest] flow spots: " + java.util.Arrays.toString(at));
+		var f = new com.autodonut.client.flow.Flow();
+		var nodes = new com.autodonut.client.flow.Flow.Node[] {
+				node(com.autodonut.client.flow.BlockKind.START),
+				node(com.autodonut.client.flow.BlockKind.TAKE, "at", at[0], "item", "minecraft:gold_ingot", "amount", "16"),
+				node(com.autodonut.client.flow.BlockKind.TAKE, "at", at[0], "item", "minecraft:apple", "amount", "all", "keep", "3"),
+				node(com.autodonut.client.flow.BlockKind.CRAFT, "at", at[1], "item", "minecraft:golden_apple", "amount", "2"),
+				node(com.autodonut.client.flow.BlockKind.TAKE, "at", at[0], "item", "minecraft:iron_ingot", "amount", "40"),
+				node(com.autodonut.client.flow.BlockKind.MARKET, "item", "minecraft:iron_ingot"),
+				node(com.autodonut.client.flow.BlockKind.MATH, "name", "mine", "value", "price - 1%"),
+				node(com.autodonut.client.flow.BlockKind.IF, "a", "mine", "b", "80"),
+				node(com.autodonut.client.flow.BlockKind.LIST, "item", "minecraft:iron_ingot", "amount", "32", "price", "mine", "floor", "80"),
+				node(com.autodonut.client.flow.BlockKind.STORE, "at", at[0], "item", "minecraft:golden_apple"),
+				node(com.autodonut.client.flow.BlockKind.STORE, "at", at[0], "item", "minecraft:iron_ingot", "keep", "3"),
+		};
+		for (int i = 0; i < nodes.length; i++) {
+			nodes[i].x = i * 150;
+			f.nodes.add(nodes[i]);
+			// The last block hangs on "No" and must not run.
+			if (i > 0) f.wires.add(new com.autodonut.client.flow.Flow.Wire(nodes[i == 10 ? 7 : i - 1].id, i == 10 ? 1 : 0, nodes[i].id));
+		}
+		var runner = com.autodonut.client.flow.FlowRunner.get();
+		String said = ctx.computeOnClient(mc -> {
+			AutoDonutConfig.get().flows.clear();
+			AutoDonutConfig.get().flows.add(f);
+			var steps = com.autodonut.client.flow.FlowWalk.test(f);
+			check(steps.size() == 10, "the test run took the wrong way: " + steps);
+			return runner.setEnabled(f, true);
+		});
+		check(said == null, "the flow can't start: " + said);
+		screenOpened = false;
+		String[] last = { "" };
+		ctx.waitFor(mc -> {
+			if (mc.gui.screen() != null) screenOpened = true;
+			if (!runner.status().equals(last[0])) System.out.println("[AutoDonutTest] flow: " + (last[0] = runner.status()));
+			return !f.enabled && !runner.running();
+		}, 20 * 90);
+		ctx.waitTicks(10);
+		String have = ctx.computeOnClient(mc -> {
+			var inv = mc.player.getInventory();
+			return "gold=" + inv.countItem(net.minecraft.world.item.Items.GOLD_INGOT) + " apple=" + inv.countItem(net.minecraft.world.item.Items.APPLE)
+					+ " golden=" + inv.countItem(net.minecraft.world.item.Items.GOLDEN_APPLE) + " iron=" + inv.countItem(net.minecraft.world.item.Items.IRON_INGOT);
+		});
+		var pos = com.autodonut.client.flow.Spot.parse(at[0]).pos();
+		String chest = server.computeOnServer(sv -> {
+			var box = (net.minecraft.world.Container) sv.overworld().getBlockEntity(pos);
+			return "gold=" + box.countItem(net.minecraft.world.item.Items.GOLD_INGOT) + " apple=" + box.countItem(net.minecraft.world.item.Items.APPLE)
+					+ " golden=" + box.countItem(net.minecraft.world.item.Items.GOLDEN_APPLE) + " iron=" + box.countItem(net.minecraft.world.item.Items.IRON_INGOT);
+		});
+		System.out.println("[AutoDonutTest] flow done: " + runner.note(f) + " sold=" + MockDonutServer.SOLD + " inventory " + have + " chest " + chest + " screenOpened=" + screenOpened);
+		check(MockDonutServer.SOLD.equals(java.util.List.of("minecraft:iron_ingot x32 $2851")), "the flow sold the wrong thing: " + MockDonutServer.SOLD);
+		check(have.equals("gold=0 apple=0 golden=0 iron=8"), "wrong items left on the player: " + have);
+		check(chest.equals("gold=4 apple=3 golden=2 iron=24"), "wrong items in the chest: " + chest);
+		check(!screenOpened, "a flow menu showed on screen");
+
+		// Too little in the chest ends the run without taking anything; damage stops a flow at once.
+		nodes[1].p.put("amount", "16");
+		ctx.runOnClient(mc -> runner.setEnabled(f, true));
+		ctx.waitFor(mc -> !runner.running() && !f.enabled, 20 * 30);
+		String note = runner.note(f).text();
+		var pause = node(com.autodonut.client.flow.BlockKind.WAIT, "seconds", "30");
+		ctx.runOnClient(mc -> {
+			f.nodes.subList(1, f.nodes.size()).clear();
+			f.wires.clear();
+			f.nodes.add(pause);
+			f.wires.add(new com.autodonut.client.flow.Flow.Wire(nodes[0].id, 0, pause.id));
+			runner.setEnabled(f, true);
+		});
+		ctx.waitFor(mc -> runner.running() && runner.status().contains("Waiting"), 20 * 10);
+		server.runCommand("damage @p 1");
+		ctx.waitTicks(20);
+		String hurt = runner.note(f).text();
+		System.out.println("[AutoDonutTest] flow stops: \"" + note + "\", \"" + hurt + "\"");
+		check(note.startsWith("Not enough"), "didn't notice the chest was short: " + note);
+		check(hurt.contains("damage") && !f.enabled, "damage didn't stop the flow: " + hurt);
+		editorTest(ctx, at[0]);
+		ctx.runOnClient(mc -> AutoDonutConfig.get().flows.clear());
+		server.runCommand("clear @a");
+		server.runCommand("execute at @p run fill ~-3 ~ ~-3 ~3 ~3 ~3 air");
+		server.runCommand("effect give @a instant_health");
+		ctx.waitTicks(20);
+	}
+
+	private static Object field(Object o, String name) {
+		try {
+			var f = o.getClass().getDeclaredField(name);
+			f.setAccessible(true);
+			return f.get(o);
+		} catch (ReflectiveOperationException e) {
+			throw new RuntimeException(e);
+		}
+	}
+
+	/** Clicks a spot of the editor, given in its own units. */
+	private static void clickEditor(ClientGameTestContext ctx, double x, double y) {
+		double scale = ctx.computeOnClient(mc -> (Float) field(mc.gui.screen(), "uiScale") * mc.getWindow().getGuiScale() * 1.0);
+		ctx.getInput().setCursorPos(x * scale, y * scale);
+		ctx.waitTick();
+		ctx.getInput().pressMouse(0);
+		ctx.waitTicks(2);
+	}
+
+	/** The editor with the real mouse: add a block, choose its chest in the world, cut and rejoin the wire. */
+	private void editorTest(ClientGameTestContext ctx, String chest) {
+		var f = com.autodonut.client.flow.FlowSamples.create(0);
+		ctx.runOnClient(mc -> AutoDonutConfig.get().flows.add(f));
+		ctx.setScreen(() -> new com.autodonut.client.ui.FlowScreen(f, null));
+		ctx.waitTicks(3);
+		int[] row = ctx.computeOnClient(mc -> {
+			try {
+				var m = com.autodonut.client.ui.FlowScreen.class.getDeclaredMethod("palette");
+				m.setAccessible(true);
+				@SuppressWarnings("unchecked") var rows = (java.util.List<int[]>) m.invoke(mc.gui.screen());
+				return rows.get(com.autodonut.client.flow.BlockKind.STORE.ordinal());
+			} catch (ReflectiveOperationException e) {
+				throw new RuntimeException(e);
+			}
+		});
+		clickEditor(ctx, 40, row[1] + row[2] / 2.0);
+		// Nothing selected but Start: select it first, then add so the two are joined.
+		check(f.nodes.size() == 2 && f.nodes.get(1).kind == com.autodonut.client.flow.BlockKind.STORE, "clicking a block didn't add it: " + f.nodes.size());
+		var store = f.nodes.get(1);
+		double[][] dots = ctx.computeOnClient(mc -> {
+			Object s = mc.gui.screen();
+			float px = (Float) field(s, "panX"), py = (Float) field(s, "panY"), z = (Float) field(s, "zoom");
+			var a = f.start();
+			return new double[][] { { 110 + px + (a.x + 118) * z, 26 + py + (a.y + 21) * z }, { 110 + px + store.x * z, 26 + py + (store.y + 21) * z } };
+		});
+		int[] wires = new int[3];
+		for (int i = 0; i < 3; i++) {
+			clickEditor(ctx, dots[0][0], dots[0][1]);
+			clickEditor(ctx, dots[1][0], dots[1][1]);
+			wires[i] = f.wires.size();
+		}
+		double[] choose = ctx.computeOnClient(mc -> {
+			@SuppressWarnings("unchecked") var ws = (java.util.List<com.autodonut.client.ui.widget.Widget>) field(mc.gui.screen(), "widgets");
+			for (var w : ws) if (w instanceof com.autodonut.client.ui.widget.UiButton b && String.valueOf(field(b, "label")).startsWith("Choose")) return new double[] { w.x + 20, w.y + 8 };
+			return new double[] { -1, -1 };
+		});
+		check(choose[0] > 0, "no button to choose the chest");
+		clickEditor(ctx, choose[0], choose[1]);
+		var pos = com.autodonut.client.flow.Spot.parse(chest).pos();
+		boolean closed = ctx.computeOnClient(mc -> {
+			mc.player.lookAt(net.minecraft.commands.arguments.EntityAnchorArgument.Anchor.EYES, Vec3.atCenterOf(pos));
+			return mc.gui.screen() == null;
+		});
+		ctx.waitTicks(3);
+		ctx.getInput().pressKey(o -> o.keyUse);
+		ctx.waitTicks(10);
+		boolean back = ctx.computeOnClient(mc -> mc.gui.screen() instanceof com.autodonut.client.ui.FlowScreen && mc.player.containerMenu == mc.player.inventoryMenu);
+		System.out.println("[AutoDonutTest] editor: wires " + java.util.Arrays.toString(wires) + " closed=" + closed + " back=" + back + " chest=" + store.get("at"));
+		check(java.util.Arrays.equals(wires, new int[] { 1, 0, 1 }) || java.util.Arrays.equals(wires, new int[] { 0, 1, 0 }), "wires don't connect: " + java.util.Arrays.toString(wires));
+		check(closed && back && chest.equals(store.get("at")), "choosing a chest didn't work: " + store.get("at"));
+		ctx.setScreen(() -> null);
+		ctx.waitTicks(5);
+	}
+
+	private static com.autodonut.client.flow.Flow.Node node(com.autodonut.client.flow.BlockKind kind, String... set) {
+		var n = new com.autodonut.client.flow.Flow.Node(kind, 0, 0);
+		for (int i = 0; i < set.length; i += 2) n.with(set[i], set[i + 1]);
+		return n;
+	}
+
 	private void buyStandingStill(ClientGameTestContext ctx, String kind) {
 		screenOpened = false;
 		MockDonutServer.lastBoughtItem = null;
@@ -433,7 +643,25 @@ public final class AutoAuctionClientTest implements FabricClientGameTest {
 			cfg.autoAuctionEnabled = true;
 			cfg.autoBuyEnabled = true;
 		});
-		String[] pages = { "HOME", "AUCTION", "AUTOBUY", "SAFETY", "HUD", "UI_STYLE", "UPDATING" };
+		var sample = com.autodonut.client.flow.FlowSamples.create(1);
+		var shelf = com.autodonut.client.flow.FlowSamples.create(2);
+		ctx.runOnClient(mc -> {
+			String spot = com.autodonut.client.flow.Spot.of(mc.level, mc.player.blockPosition().below()).save();
+			for (var n : sample.nodes) if (n.p.containsKey("at") && n.kind != com.autodonut.client.flow.BlockKind.STORE) n.p.put("at", spot.replaceFirst("[^|]+$", n.kind == com.autodonut.client.flow.BlockKind.CRAFT ? "Crafting Table" : "Chest"));
+			AutoDonutConfig.get().flows.clear();
+			AutoDonutConfig.get().flows.add(sample);
+			AutoDonutConfig.get().flows.add(shelf);
+		});
+		for (int i = 0; i < 3; i++) {
+			int shot = i;
+			ctx.setScreen(() -> {
+				var editor = new com.autodonut.client.ui.FlowScreen(sample, null);
+				return shot == 0 ? editor : editor.select(sample.nodes.get(shot == 1 ? 1 : 5));
+			});
+			ctx.waitTicks(10);
+			ctx.takeScreenshot("flow-editor-" + i);
+		}
+		String[] pages = { "HOME", "AUCTION", "AUTOBUY", "FLOWS", "SAFETY", "HUD", "UI_STYLE", "UPDATING" };
 		for (String name : pages) {
 			ctx.setScreen(() -> new com.autodonut.client.ui.AutoDonutScreen());
 			ctx.waitTicks(10);

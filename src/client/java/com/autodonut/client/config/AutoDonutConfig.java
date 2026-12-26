@@ -42,6 +42,9 @@ public class AutoDonutConfig {
 	public boolean autoBuyEnabled = false;
 	public List<BuyRule> buyRules = new ArrayList<>();
 
+	// Flows
+	public List<com.autodonut.client.flow.Flow> flows = new ArrayList<>();
+
 	// Safety
 	public boolean onlyOnDonut = true;
 	public int minDelaySeconds = 2;
@@ -260,6 +263,9 @@ public class AutoDonutConfig {
 		if (buyRules == null) buyRules = new ArrayList<>();
 		buyRules.removeIf(r -> r == null);
 		for (BuyRule r : buyRules) r.sanitize();
+		if (flows == null) flows = new ArrayList<>();
+		flows.removeIf(f -> f == null);
+		for (var f : flows) f.sanitize();
 		if (darkStyle == null) darkStyle = "Midnight";
 		if (lightStyle == null) lightStyle = "Daylight";
 		if (accent == null) accent = "Donut Pink";

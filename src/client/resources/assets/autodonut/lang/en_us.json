@@ -3,5 +3,6 @@
   "key.category.autodonut.main": "AutoDonut",
   "key.autodonut.quick_sell": "Quick Sell held item",
   "key.autodonut.skip_wait": "Auto Auction: continue now",
+  "key.autodonut.flows_stop": "Stop all flows",
   "key.autodonut.buy_pause": "Auto Buy: pause / resume"
 }

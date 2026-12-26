@@ -20,6 +20,6 @@ import com.autodonut.client.auction.AutoBuyController;
 public abstract class GuiMixin {
 	@Inject(method = "setScreen", at = @At("HEAD"), cancellable = true, require = 0)
 	private void autodonut$phantomMenus(Screen screen, CallbackInfo ci) {
-		if (com.autodonut.client.auction.MarketWatch.get().onSetScreen(screen) || com.autodonut.client.auction.AuctionSlots.get().onSetScreen(screen) || AutoAuctionController.get().onSetScreen(screen) || AutoBuyController.get().onSetScreen(screen)) ci.cancel();
+		if (com.autodonut.client.flow.FlowRunner.get().onSetScreen(screen) || com.autodonut.client.auction.MarketWatch.get().onSetScreen(screen) || com.autodonut.client.auction.AuctionSlots.get().onSetScreen(screen) || AutoAuctionController.get().onSetScreen(screen) || AutoBuyController.get().onSetScreen(screen)) ci.cancel();
 	}
 }

@@ -44,7 +44,7 @@ import com.autodonut.client.Updater;
 
 /** The AutoDonut control panel, opened with K. Fully custom drawn with animated transitions. */
 public class AutoDonutScreen extends Screen {
-	private enum Page { HOME, AUCTION, AUTOBUY, SAFETY, HUD, UI_STYLE, CHANGELOG, UPDATING, EDIT, BUY_EDIT }
+	private enum Page { HOME, AUCTION, AUTOBUY, FLOWS, SAFETY, HUD, UI_STYLE, CHANGELOG, UPDATING, EDIT, BUY_EDIT }
 
 	private static final float OPEN_MS = 220f;
 	private static final float CLOSE_MS = 160f;
@@ -61,6 +61,7 @@ public class AutoDonutScreen extends Screen {
 			new NavEntry("Features", null),
 			new NavEntry("Auto Auction", Page.AUCTION),
 			new NavEntry("Auto Buy", Page.AUTOBUY),
+			new NavEntry("Flows", Page.FLOWS),
 			new NavEntry("System", null),
 			new NavEntry("Safety", Page.SAFETY),
 			new NavEntry("Changelog", Page.CHANGELOG),
@@ -166,6 +167,13 @@ public class AutoDonutScreen extends Screen {
 
 	public AutoDonutScreen() {
 		this(null);
+	}
+
+	/** Opens on the Flows page (coming back from the flow editor). */
+	public static AutoDonutScreen flows(Screen parent) {
+		AutoDonutScreen s = new AutoDonutScreen(parent);
+		s.page = Page.FLOWS;
+		return s;
 	}
 
 	public AutoDonutScreen(Screen parent) {
@@ -322,6 +330,23 @@ public class AutoDonutScreen extends Screen {
 		int top = bodyTop();
 
 		switch (page) {
+			case FLOWS -> {
+				String[] kinds = { "New flow", "Craft and sell", "Store items" };
+				int bx = x;
+				for (int i = 0; i < kinds.length; i++) {
+					int kind = i;
+					int bw = UiButton.widthFor(ui, (i == 0 ? "+ " : "") + kinds[i]);
+					widgets.add(new UiButton((i == 0 ? "+ " : "") + kinds[i], i == 0 ? UiButton.Style.PRIMARY : UiButton.Style.SECONDARY, () -> {
+						var f = com.autodonut.client.flow.FlowSamples.create(kind);
+						cfg.flows.add(f);
+						AutoDonutConfig.save();
+						minecraft.gui.setScreen(new FlowScreen(f, parent));
+					}).bounds(bx, top, bw, 18));
+					bx += bw + 6;
+				}
+				widgets.add(new com.autodonut.client.ui.widget.FlowList(cfg.flows,
+						f -> minecraft.gui.setScreen(new FlowScreen(f, parent))).bounds(x, top + 26, w, py + ph - 8 - top - 26));
+			}
 			case HOME -> {
 				if (Lockdown.active()) {
 					if (Lockdown.active() && ServerContext.isOnDonut()) {
@@ -665,8 +690,10 @@ public class AutoDonutScreen extends Screen {
 		widgets.add(source);
 		editorMoving.put(source, top + 62);
 		if (market) {
-			Slider undercut = new Slider(0, 40, () -> rule.undercutTenths / 5, v -> rule.undercutTenths = v * 5,
-					v -> v == 0 ? "Match" : "-" + v / 2 + (v % 2 == 1 ? ".5" : "") + "%");
+			Slider undercut = new Slider(-AuctionRule.marketStep(AuctionRule.MAX_BELOW), AuctionRule.marketStep(AuctionRule.MAX_ABOVE),
+					() -> -Integer.signum(rule.undercutTenths) * AuctionRule.marketStep(Math.abs(rule.undercutTenths)),
+					v -> rule.undercutTenths = -Integer.signum(v) * AuctionRule.marketTenths(Math.abs(v)),
+					v -> v == 0 ? "Match" : (v < 0 ? "-" : "+") + AuctionRule.percent(AuctionRule.marketTenths(Math.abs(v))) + "%");
 			undercut.bounds(x + half + 6, top + 62 + (18 - undercut.h) / 2, w - half - 6, undercut.h);
 			widgets.add(undercut);
 			editorMoving.put(undercut, undercut.y);
@@ -1490,6 +1517,8 @@ public class AutoDonutScreen extends Screen {
 			} else if (entry.page() == Page.AUTOBUY) {
 				buyLight.anim.update(ui.dt);
 				ui.circle(px + sw - 14, ty + 4, 2, buyLight.color(AutoBuyController.get().isActive()));
+			} else if (entry.page() == Page.FLOWS) {
+				ui.circle(px + sw - 14, ty + 4, 2, cfg.flows.stream().anyMatch(f -> f.enabled) ? t.success() : t.track());
 			}
 			ui.alpha = baseAlpha;
 		}
@@ -1525,6 +1554,7 @@ public class AutoDonutScreen extends Screen {
 			case HOME -> "Home";
 			case AUCTION -> "Auto Auction";
 			case AUTOBUY -> "Auto Buy";
+			case FLOWS -> "Flows";
 			case SAFETY -> "Safety";
 			case HUD -> "HUD";
 			case UI_STYLE -> "UI Style";
@@ -1538,6 +1568,7 @@ public class AutoDonutScreen extends Screen {
 			case AUCTION -> cfg.donutNoConfirm ? "Items sell from top to bottom: the first one with stock gets the next free slot."
 					: "Tip: turn on Auction Quick Sell in Donut's settings.";
 			case AUTOBUY -> "Pick items to buy. Listings within your budget are bought from /ah.";
+			case FLOWS -> "Build your own automation from blocks. " + AutoDonutClient.flowKeyName() + " stops them all.";
 			case SAFETY -> "Pacing that keeps every action irregular and human.";
 			case HUD -> "What AutoDonut shows on screen while you play.";
 			case UI_STYLE -> "Pick a colour style and an accent. Changes fade in instantly.";
@@ -1596,7 +1627,7 @@ public class AutoDonutScreen extends Screen {
 				boolean market = rule.priceMode != com.autodonut.client.config.PriceMode.FIXED;
 				int col2 = x + (w - 6) / 2 + 6;
 				ui.text("Price from", x, top + 53 + editExtra + s0, t.textMuted());
-				if (market) ui.text("Below the market", col2, top + 53 + editExtra + s0, t.textMuted());
+				if (market) ui.text("Below / above the market", col2, top + 53 + editExtra + s0, t.textMuted());
 				ui.text(market ? "Never below" : "Price", x, top + 88 + editExtra + s0, t.textMuted());
 				ui.text("Quantity", col2, top + 88 + editExtra + s0, t.textMuted());
 

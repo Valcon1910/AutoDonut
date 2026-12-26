@@ -4,9 +4,9 @@ package com.autodonut.client.config;
 public enum PriceMode {
 	/** The typed price. */
 	FIXED("Fixed"),
-	/** The lowest listing on /ah, minus a percentage. */
+	/** The lowest listing on /ah, plus or minus a percentage. */
 	LOWEST("Lowest"),
-	/** The middle of the five cheapest listings, minus a percentage. */
+	/** The middle of the five cheapest listings, plus or minus a percentage. */
 	MIDDLE("Middle of 5");
 
 	private final String label;

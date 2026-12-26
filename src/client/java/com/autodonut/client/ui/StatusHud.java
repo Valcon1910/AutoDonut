@@ -31,7 +31,7 @@ public final class StatusHud {
 
 	/** Called after a screen has drawn, so the badge appears crisp on top of it. */
 	public static void extractOverScreen(GuiGraphicsExtractor graphics, net.minecraft.client.gui.screens.Screen screen) {
-		if (screen instanceof AutoDonutScreen || !menuShowing()) return;
+		if (screen instanceof AutoDonutScreen || screen instanceof FlowScreen || !menuShowing()) return;
 		draw(graphics);
 	}
 
@@ -47,6 +47,8 @@ public final class StatusHud {
 		AutoAuctionController auction = AutoAuctionController.get();
 		AutoBuyController buy = AutoBuyController.get();
 
+		com.autodonut.client.flow.FlowRunner flows = com.autodonut.client.flow.FlowRunner.get();
+
 		long now = System.nanoTime();
 		UI.dt = Math.min(0.1f, (now - lastFrame) / 1_000_000_000f);
 		lastFrame = now;
@@ -54,14 +56,14 @@ public final class StatusHud {
 		boolean noResponse = !com.autodonut.client.ServerProbe.responding();
 		boolean allowed = !LookHud.active() && cfg.showHud && !Compat.streamerMode() && !com.autodonut.client.Lockdown.active() && mc.player != null;
 		boolean lagWarning = auction.lagging() || noResponse;
-		boolean wanted = allowed && (auction.isActive() || buy.isActive() || auction.quickSelling() || lagWarning);
+		boolean wanted = allowed && (auction.isActive() || buy.isActive() || auction.quickSelling() || lagWarning || flows.running());
 		// Full label only with no screen open and something to show; otherwise it folds to the logo badge,
 		// which stays for 10 seconds after the last activity and then fades away.
 		// A menu being clicked in the background is invisible, so it counts as no screen.
 		net.minecraft.client.gui.screens.Screen open = mc.gui.screen();
 		boolean expanded = wanted && (open == null || auction.isHidden(open) || buy.isHidden(open));
 		long ms = System.currentTimeMillis();
-		if (expanded || auction.busy() || buy.busy() || auction.quickSelling() || lagWarning) lastActivity = ms;
+		if (expanded || auction.busy() || buy.busy() || auction.quickSelling() || flows.running() || lagWarning) lastActivity = ms;
 		boolean active = allowed && (expanded || ms - lastActivity <= BADGE_IDLE_MS);
 		// Stay out of the way in PvP; only the lag warning may show.
 		if (auction.inCombat() && !lagWarning) active = false;
@@ -82,9 +84,10 @@ public final class StatusHud {
 		// Lag found by AutoDonut's own checks while no feature is in the middle of something is
 		// shown as a system message rather than under a feature's name.
 		boolean system = (noResponse || auction.lagging()) && !auction.busy() && !auction.quickSelling() && !buy.busy();
-		String label = system ? "System" : showBuy ? "Auto Buy" : "Auto Auction";
+		boolean showFlow = flows.running() && !system;
+		String label = system ? "System" : showFlow ? "Flow" : showBuy ? "Auto Buy" : "Auto Auction";
 		String status = system ? (noResponse ? "Server not responding (Lag)" : auction.lagReason())
-				: noResponse ? "Server not responding (Lag)" : showBuy ? buy.status() : auction.status();
+				: noResponse ? "Server not responding (Lag)" : showFlow ? flows.status() : showBuy ? buy.status() : auction.status();
 		int fullW = 18 + UI.width(label) + 8 + UI.width(status) + 8;
 		int w = 18 + Math.round((fullW - 18) * e);
 		// Leave room for a top-left minimap (Xaero's, JourneyMap, VoxelMap).

@@ -612,6 +612,10 @@ public final class AutoAuctionController {
 			status = hasMoreToList(inv, cfg, now) ? "Waiting until you stand still" : "Watching inventory";
 			return;
 		}
+		if (com.autodonut.client.flow.FlowRunner.get().busy()) {
+			status = "Ready, waiting for your flow";
+			return;
+		}
 		if (AutoBuyController.get().busy()) {
 			// Never start a listing while Auto Buy has the auction menu open.
 			status = "Ready, waiting for Auto Buy";
@@ -1621,7 +1625,7 @@ public final class AutoAuctionController {
 		reset();
 	}
 
-	static void notifyPlayer(LocalPlayer player, String message) {
+	public static void notifyPlayer(LocalPlayer player, String message) {
 		if (Compat.streamerMode()) return;
 		player.sendSystemMessage(prefix().append(Component.literal(message).withStyle(ChatFormatting.YELLOW)));
 	}

@@ -73,6 +73,12 @@ public final class MarketWatch {
 				: "Next price check: " + next;
 	}
 
+	/** The last known price if it is still recent, without asking for a new one. */
+	public Quote peek(ItemStack stack) {
+		Quote q = quotes.get(variant(stack));
+		return q != null && System.currentTimeMillis() - q.at() < FRESH_MS ? q : null;
+	}
+
 	/** A recent price for this item, or null: then it has been queued to be looked up. */
 	public Quote quote(ItemStack stack) {
 		String k = variant(stack);
@@ -154,9 +160,11 @@ public final class MarketWatch {
 				|| o.keyRight.isDown() || o.keyJump.isDown()) lastMovedAt = now;
 		boolean still = now - lastMovedAt >= STILL_MS;
 		AutoAuctionController auction = AutoAuctionController.get();
-		boolean allowed = auction.isActive() && !auction.inCombat() && !auction.lagging();
+		boolean flow = com.autodonut.client.flow.FlowRunner.get().pricing();
+		boolean allowed = (auction.isActive() || flow) && !auction.inCombat() && !auction.lagging();
 		if (phase == Phase.IDLE) {
-			if (!auction.isActive()) queue.clear();
+			if (!auction.isActive() && !flow) queue.clear();
+			if (!flow && com.autodonut.client.flow.FlowRunner.get().busy()) return;
 			if (queue.isEmpty() || !allowed || !still || now < nextAt) return;
 			if (mc.gui.screen() != null || player.containerMenu != player.inventoryMenu || auction.busy()
 					|| AuctionSlots.get().pending() || AuctionSlots.get().closingLateMenus() || AutoBuyController.get().busy()) return;

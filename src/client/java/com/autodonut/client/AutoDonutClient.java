@@ -62,6 +62,13 @@ public class AutoDonutClient implements ClientModInitializer {
 		return skipKey == null ? "Y" : skipKey.getTranslatedKeyMessage().getString();
 	}
 
+	private static KeyMapping flowKey;
+
+	/** The key that stops every flow (default U). */
+	public static String flowKeyName() {
+		return flowKey == null ? "U" : flowKey.getTranslatedKeyMessage().getString();
+	}
+
 	/** The key that pauses / resumes Auto Buy (default J). */
 	public static String buyPauseKeyName() {
 		return buyPauseKey == null ? "J" : buyPauseKey.getTranslatedKeyMessage().getString();
@@ -108,6 +115,14 @@ public class AutoDonutClient implements ClientModInitializer {
 				CATEGORY
 		));
 
+		flowKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+				"key.autodonut.flows_stop",
+				InputConstants.Type.KEYBOARD,
+				InputConstants.KEY_U,
+				CATEGORY
+		));
+		com.autodonut.client.ui.FlowPicker.register();
+
 		ScreenEvents.AFTER_INIT.register((client, screen, w, h) -> {
 			if (screen instanceof net.minecraft.client.gui.screens.TitleScreen) TitleButton.add(client, screen, w, h);
 		});
@@ -146,6 +161,7 @@ public class AutoDonutClient implements ClientModInitializer {
 			AutoAuctionController.get().onJoin();
 			com.autodonut.client.auction.AuctionSlots.get().onJoin();
 			AutoBuyController.get().onJoin();
+			com.autodonut.client.flow.FlowRunner.get().onJoin();
 			ServerProbe.reset();
 			BootOverlay.onJoin();
 		});
@@ -162,6 +178,7 @@ public class AutoDonutClient implements ClientModInitializer {
 		com.autodonut.client.auction.AuctionSlots.get().onDisconnect();
 		com.autodonut.client.auction.MarketWatch.get().onDisconnect();
 		AutoBuyController.get().onDisconnect();
+		com.autodonut.client.flow.FlowRunner.get().onDisconnect();
 	}
 
 	/** Last tick a screen (chat, a menu...) was open; keys typed there must not fire once it closes. */
@@ -185,6 +202,9 @@ public class AutoDonutClient implements ClientModInitializer {
 		while (skipKey.consumeClick()) {
 			if (free && AutoDonutConfig.get().skipKeyEnabled) AutoAuctionController.get().skipWait();
 		}
+		while (flowKey.consumeClick()) {
+			if (free) com.autodonut.client.flow.FlowRunner.get().stopAll();
+		}
 		while (buyPauseKey.consumeClick()) {
 			if (free) AutoBuyController.get().togglePause();
 		}
@@ -197,6 +217,7 @@ public class AutoDonutClient implements ClientModInitializer {
 		com.autodonut.client.auction.MarketWatch.get().tick(client);
 		AutoAuctionController.get().tick(client);
 		AutoBuyController.get().tick(client);
+		com.autodonut.client.flow.FlowRunner.get().tick(client);
 		BootSequence.tick(client);
 		BootOverlay.reportFailures(client);
 	}

@@ -19,6 +19,21 @@ public class AuctionRule {
 	public PriceMode priceMode = PriceMode.FIXED;
 	/** Taken off the market price, in tenths of a percent (10 = 1%). */
 	public int undercutTenths = 10;
+	/** Furthest below and above the market, in tenths of a percent. */
+	public static final int MAX_BELOW = 800, MAX_ABOVE = 1000;
+
+	/** Slider steps: 0.5% up to 10%, 1% up to 30%, then 5%. */
+	public static int marketTenths(int step) {
+		return step <= 20 ? step * 5 : step <= 40 ? 100 + (step - 20) * 10 : 300 + (step - 40) * 50;
+	}
+
+	public static int marketStep(int tenths) {
+		return tenths <= 100 ? tenths / 5 : tenths <= 300 ? 20 + (tenths - 100) / 10 : 40 + (tenths - 300) / 50;
+	}
+
+	public static String percent(int tenths) {
+		return tenths % 10 == 0 ? Integer.toString(tenths / 10) : tenths / 10 + "." + tenths % 10;
+	}
 	public boolean pricePerItem = false;
 	public QuantityMode mode = QuantityMode.EXACTLY;
 	/** Used by {@link QuantityMode#EXACTLY}. */
@@ -130,8 +145,7 @@ public class AuctionRule {
 	public String priceRuleText() {
 		if (priceMode == PriceMode.FIXED) return "$" + PriceFormat.format(Math.max(0, price()));
 		if (undercutTenths == 0) return priceMode.label();
-		String pct = undercutTenths % 10 == 0 ? Integer.toString(undercutTenths / 10) : undercutTenths / 10 + "." + undercutTenths % 10;
-		return priceMode.label() + " - " + pct + "%";
+		return priceMode.label() + (undercutTenths > 0 ? " - " : " + ") + percent(Math.abs(undercutTenths)) + "%";
 	}
 
 	/** Short human description of the quantity rule, e.g. "Exact 64" or "16 to 64". */
@@ -149,7 +163,7 @@ public class AuctionRule {
 		items.removeIf(e -> e == null || e.isBlank());
 		if (priceText == null) priceText = "";
 		if (priceMode == null) priceMode = PriceMode.FIXED;
-		undercutTenths = Math.clamp(undercutTenths, 0, 200);
+		undercutTenths = Math.clamp(undercutTenths, -MAX_ABOVE, MAX_BELOW);
 		if (mode == null) mode = QuantityMode.EXACTLY;
 		// Prices are always for the whole listed stack.
 		pricePerItem = false;

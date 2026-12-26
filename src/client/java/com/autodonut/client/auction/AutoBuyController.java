@@ -375,6 +375,11 @@ public final class AutoBuyController {
 				status = "Frozen while a menu is open";
 				return;
 			}
+			if (com.autodonut.client.flow.FlowRunner.get().busy()) {
+				freeze(sinceLastTick);
+				status = "Waiting for your flow";
+				return;
+			}
 			tickIdle(player, cfg, now);
 			return;
 		}
