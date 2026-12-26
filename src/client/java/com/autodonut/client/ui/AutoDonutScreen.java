@@ -546,7 +546,7 @@ public class AutoDonutScreen extends Screen {
 						+ "Turn it off to stay on the build you have until the next release.");
 		beta.bounds(x, top + 50 + 2 * (SAFETY_ROW_H + SAFETY_GAP), w, SAFETY_ROW_H);
 		widgets.add(beta);
-		changelogTop = top + 50 + 3 * (SAFETY_ROW_H + SAFETY_GAP) + 16;
+		changelogTop = top + 50 + 3 * (SAFETY_ROW_H + SAFETY_GAP) + 22;
 	}
 
 	/** Wrapped changelog lines for the given releases, each under its own version heading. */
